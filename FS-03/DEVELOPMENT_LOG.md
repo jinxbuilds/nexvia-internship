@@ -51,7 +51,9 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 | Certificates (pdf-lib job on 100 % completion) + public `/verify/:code` | Planned |
 | Live classes: LiveKit tokens per role, LiveSession, chat (ChatMessage) | Planned |
 | Revenue dashboard (Chart.js) from real aggregations | Planned |
-| Dockerfiles + GitHub Actions (test + deploy) | Planned |
+| Production API image (multi-stage, non-root, healthcheck, `prisma migrate deploy` on start, FFmpeg installed for the transcoding worker) + `docker-compose.prod.yml` | Completed and tested |
+| Client production config: `VITE_API_BASE_URL`, `vercel.json` (`/api/*` rewrite + SPA fallback) | Partially implemented (backend host in `vercel.json` is a placeholder until the API is deployed) |
+| GitHub Actions (test + deploy) | Planned |
 | FS-03 README (setup, architecture, deviations), OpenAPI, diagrams | Planned |
 
 ### P2 — extras if time remains
@@ -74,17 +76,38 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 - **Attempt results** show score and pass/fail only, so retries cannot reveal which options are correct.
 - **Course percentage** = completed lessons / all lessons, rounded down (100 % only when everything is complete).
 
-## Pending
-
-- Verify clean `npm ci` (with npm 11's skipped install scripts) inside Docker and CI.
-
 ## Known limitations (P0)
 
+- **Local-disk uploads are ephemeral in containers; deployed uploads won't persist until the S3 driver (P1).** In the local prod compose stack they are kept in the `uploads` named volume.
+- **`npm audit`:** 3 high-severity findings, one chain: `prisma` CLI → `@prisma/config` → `effect` (ReDoS in `Schema.TemplateLiteral`). `prisma` is a production dependency because the image runs `prisma migrate deploy` on start, so the package ships in the runtime image. The API process never loads it; only the migrate step does, and only on our own config and schema. `audit fix --force` would downgrade to Prisma 6, so it was not applied. Re-check on the next Prisma 7 patch release.
+- **Runtime image size (974 MB):** about 250 MB is the Prisma CLI and its dependencies (needed for migrate-on-start), and about 180 MB is FFmpeg and its libraries. Migrations could move to a separate job image if size matters.
+- **`vercel.json` backend host is a placeholder** (`REPLACE-WITH-FS03-API-HOST...`). A static `vercel.json` cannot read environment variables in rewrites. `vercel.ts` was not used: its docs do not mark it generally available, its helpers need the extra `@vercel/config` package, and environment variables in rewrite destinations are not documented. Replace the host after the API is deployed.
 - Video is served as the original uploaded file from the API (no HLS, no CDN). Duration is entered by the instructor (no probing without FFmpeg).
 - Paid courses cannot be enrolled in yet (402).
 - Lesson durations in the seed are made up, so they do not match the 60 s sample clip.
 - The client bundle is about 720 kB in one chunk (Vite warns); route-level code splitting is not done yet.
 - `<video>` Range requests the browser cancels itself show up as `ERR_ABORTED` in devtools; this is normal browser behaviour.
+
+## Performance numbers
+
+Measured locally on 2026-11-21: Docker Desktop 29.9.3 on Windows 11, 16 CPUs, 8 GB for Docker.
+
+**API image** (`fs03-api:local`, `node:26-alpine`, production dependencies only, FFmpeg 8.1.3)
+
+| Measure | Value |
+|---|---|
+| Image size (`docker image inspect`) | 974 MB (973,562,725 bytes) |
+| Compressed export (`docker save \| gzip -1`), a proxy for registry pull size | 229 MB |
+
+**Container cold start.** Measured from `docker compose up -d api` (container removed, Postgres already healthy) until `GET /api/health` on the host returns 200. This includes container creation, `prisma migrate deploy`, Node start and the first database query.
+
+| Case | Runs | Result |
+|---|---|---|
+| Fresh database (applies the initial migration) | 1 | 2.38 s |
+| Existing database (no pending migrations) | 5 | median 2.32 s (2.27–2.45 s) |
+| `prisma migrate deploy` alone, no pending migrations | 3 | median 1.49 s |
+
+About two thirds of the cold start is the migrate step. These are local numbers; Azure Container Apps adds image pull and scheduling time on a scale-from-zero start.
 
 ---
 
@@ -105,3 +128,32 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 - Seed now removes unreferenced upload files and logs the result.
 - Tests: server 68 passing, client 30 passing; typecheck and build clean.
 - Sample media for local checks: `FS-03/sample-media/bbb-60s-720p.mp4` (git-ignored), a 60-second 720p trim made with ffmpeg from the official Blender download. **Attribution for the README:** *Big Buck Bunny* © 2008 Blender Foundation, www.bigbuckbunny.org, licensed under CC BY 3.0.
+
+### 2026-11-21 — Production containers
+
+- `server/Dockerfile`: build stage (`npm ci`, `prisma generate`, `tsc`), then a runtime stage with production dependencies only, running as the image's non-root `node` user, plus a `HEALTHCHECK` on `/api/health` and a `.dockerignore`.
+  - FFmpeg is installed in the runtime image (`apk add ffmpeg`, 8.1.3), ready for the P1 transcoding worker.
+  - `/data/uploads` is owned by `node` and set as `UPLOADS_DIR`.
+  - `docker-entrypoint.sh` runs `prisma migrate deploy`, then `exec`s the API. `prisma` moved from devDependencies to dependencies for this.
+- **Clean `npm ci` in Docker verified (removes the earlier "Pending" note):**
+  - `prisma.config.ts` now reads `process.env.DATABASE_URL` instead of `env()`. `env()` threw during the `postinstall` `prisma generate` when the variable was unset.
+  - Only `@prisma/engines` needs its install script, to download the schema engine for `migrate deploy`. It is approved in `package.json` `allowScripts`, pinned to 7.10.1. `argon2`, `esbuild` and `prisma` are recorded as denied; their scripts are a prebuild check, a dev-only binary check and a version check. The argon2 musl prebuild loads and hashes.
+  - The runtime stage installs with `--ignore-scripts`, then runs `npm rebuild @prisma/engines`.
+- `docker-compose.prod.yml`: Postgres, Redis, and the API with an `uploads` volume, using its own project name, volumes and port 4110. The `seed` service (profile `seed`) runs from the build stage with `NODE_ENV=development`, because `seed.ts` refuses to run in production. `SEED_VIDEO_PATH` is unset there.
+- Checked against the running stack (healthy, migrations applied on first start, seeded):
+  - Anonymous catalog and categories.
+  - As a student:
+    - login (cookie `HttpOnly` + `Secure`);
+    - enrollments;
+    - free enroll (201);
+    - paid enroll (402, P1);
+    - course outline;
+    - text lesson, then complete (200);
+    - quiz view (no correct-answer flags in the response), then an attempt (201, graded);
+    - progress (50 %).
+  - As an instructor: create course, section and video lesson; request an upload; PUT the 10 MB sample MP4 (200); stream it back with `Range: bytes=0-1023` (206, `bytes 0-1023/10058063`); delete the course (204).
+  - As the admin: review queue (200). The same route as a student returns 403.
+  - In the container: `ffmpeg -version` works, the process runs as uid 1000, and `/data/uploads` is writable.
+- Client: an `apiUrl()` helper applies `VITE_API_BASE_URL` (empty = same origin) to API calls, server-issued upload URLs and video stream URLs, with a new test. Added `.env.example` and `vercel.json` (`/api/*` rewrite with a placeholder host, SPA fallback). The production build was served by a local stand-in for the Vercel rewrite in front of the container: the catalog renders the seeded courses through `/api`.
+- Tests: server 68 and client 33 passing; typecheck and build clean.
+- Image size and cold-start times recorded under "Performance numbers".

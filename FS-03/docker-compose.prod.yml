@@ -1,0 +1,97 @@
+# Production-like stack built from the Dockerfile, for local checks before deploying.
+# Secrets come from FS-03/.env (git-ignored), the same file the dev stack uses.
+#
+#   docker compose -f docker-compose.prod.yml up -d --build
+#   docker compose -f docker-compose.prod.yml --profile seed run --rm seed   # optional demo data
+#   docker compose -f docker-compose.prod.yml down        # add -v to drop the data volumes
+#
+# Separate project name, volumes and host port from the dev stack and from FS-04,
+# so they can all run at once.
+name: fs03-prod
+
+x-api-env: &api-env
+  NODE_ENV: production
+  DATABASE_URL: postgresql://${POSTGRES_USER:-fs03}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in FS-03/.env}@postgres:5432/fs03_prod
+  REDIS_URL: redis://redis:6379
+  JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in FS-03/.env}
+  JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+  UPLOADS_DIR: /data/uploads
+  MAX_VIDEO_BYTES: ${MAX_VIDEO_BYTES:-524288000}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fs03}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in FS-03/.env}
+      POSTGRES_DB: fs03_prod
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d fs03_prod"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Not used by the API yet; the BullMQ workers (transcoding, certificates) arrive in P1.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: ./server
+      target: runtime
+    image: fs03-api:local
+    restart: unless-stopped
+    environment:
+      <<: *api-env
+      PORT: 4100
+    ports:
+      - "${API_PROD_PORT:-4110}:4100"
+    volumes:
+      # Local-disk video storage (P0). Survives container restarts here, but not on a
+      # deployed container: deployed uploads need the S3 driver (P1).
+      - uploads:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # One-off demo data for this local stack. Runs from the build stage, which still has
+  # tsx and faker. seed.ts refuses NODE_ENV=production (a guard for real deployments),
+  # so only this service runs as development; the API above stays in production mode.
+  # SEED_VIDEO_PATH is left unset: published seed courses then have no video lessons.
+  seed:
+    profiles: ["seed"]
+    build:
+      context: ./server
+      target: build
+    image: fs03-api:build
+    user: node
+    environment:
+      <<: *api-env
+      NODE_ENV: development
+      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:?set SEED_USER_PASSWORD in FS-03/.env}
+      SEED_VIDEO_PATH: ""
+    volumes:
+      - uploads:/data/uploads
+    command: ["npm", "run", "db:seed"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  redisdata:
+  uploads:
