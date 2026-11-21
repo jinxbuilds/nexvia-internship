@@ -30,6 +30,16 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 | Progress: complete lesson, video position, course % | Completed and tested | A passing attempt completes its quiz lesson (same transaction); quiz lessons cannot be completed directly. Completion is idempotent. |
 | Vitest + Supertest suites | Completed and tested | 64 tests in 9 files, real Postgres (`fs03_test`), uploads in a temp folder. |
 | Faker seed | Completed and tested | 1 admin, 2 instructors, 8 students; 4 published (1 paid), 1 pending, 1 rejected, 1 draft course; enrollments in free courses with progress and quiz attempts. Built through the real services. Optional `SEED_VIDEO_PATH` attaches a local video via the real upload service. Run manually against `fs03_dev`. |
+| Seed: unreferenced upload cleanup | Completed and tested | After seeding, files in `server/uploads/` that no `VideoAsset` references are deleted (recent `*.part` uploads kept); the seed logs `Uploads: removed N unreferenced file(s) (X MB), kept M …`. Files of non-demo courses are kept. `tests/orphans.test.ts`; also checked by planting two leftovers and re-seeding (both removed). |
+| Enrollments: `resumeLessonId` | Completed and tested | Last touched unfinished lesson, else first unfinished in course order, else first lesson. Drives "Continue where you left off". |
+| Frontend: Vite + React + TS strict, Tailwind, React Router, TanStack Query, RHF + Zod | Completed and tested | `FS-03/client`, dev server on 5174, `/api` proxied to 4100. Real API only (MSW is used in tests only). |
+| Frontend: auth, session restore, role navigation and guards | Completed and tested | Login returns to `?next=` (same-site paths only). |
+| Frontend: catalog (search, category, level, price, sort, paging) and course page | Completed and tested | Filters in the URL. Enroll button: guest → log in, student → enroll / go to course, paid → disabled "available in a later release" (no purchase call), owner → edit link. |
+| Frontend: student dashboard and course player | Completed and tested | Sidebar ticks and progress; video from `/api/lessons/:id/video` with resume and saves every 10 s / pause / seek / tab hidden / leave; sanitised Markdown (react-markdown + rehype-sanitize); quiz shows score and pass/fail only; mark complete. Instructors/admins get a preview without progress. |
+| Frontend: instructor course builder | Completed and tested | Course form, sections and lessons with dnd-kit reorder (mouse and keyboard, optimistic with rollback), XHR video upload with progress (duration read from the file), quiz builder for all three types, submit with blocker list, rejection reason banner, locked while in review. |
+| Frontend: admin review | Completed and tested | Queue, read-only course with quiz answers, approve, reject with a reason (≥ 10 chars). |
+| Client tests (Vitest + RTL + MSW) | Completed and tested | 30 tests: auth flow, enroll states, quiz submit, video resume (hook timing + API), upload progress. |
+| Manual check, all roles, real video | Completed and tested | Big Buck Bunny 60 s 720p clip: seeded and uploaded through the builder; plays, seeks (206), resumes at the saved position. |
 
 ### P1 — remaining brief milestones
 
@@ -41,7 +51,6 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 | Certificates (pdf-lib job on 100 % completion) + public `/verify/:code` | Planned |
 | Live classes: LiveKit tokens per role, LiveSession, chat (ChatMessage) | Planned |
 | Revenue dashboard (Chart.js) from real aggregations | Planned |
-| Frontend (Vite + React + TS) | Planned |
 | Dockerfiles + GitHub Actions (test + deploy) | Planned |
 | FS-03 README (setup, architecture, deviations), OpenAPI, diagrams | Planned |
 
@@ -73,7 +82,9 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 
 - Video is served as the original uploaded file from the API (no HLS, no CDN). Duration is entered by the instructor (no probing without FFmpeg).
 - Paid courses cannot be enrolled in yet (402).
-- No frontend yet.
+- Lesson durations in the seed are made up, so they do not match the 60 s sample clip.
+- The client bundle is about 720 kB in one chunk (Vite warns); route-level code splitting is not done yet.
+- `<video>` Range requests the browser cancels itself show up as `ERR_ABORTED` in devtools; this is normal browser behaviour.
 
 ---
 
@@ -86,3 +97,11 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 - Tests: 64 passing (auth, instructor ownership and roles, review, catalog and enrollment, lesson access, video upload/Range, quiz leak, grading, progress). `npm run typecheck` and `npm run build` clean.
 - Seed run against `fs03_dev` (with and without `SEED_VIDEO_PATH`); dev server smoke-checked (`/api/health`, catalog, categories, anonymous lesson → 401).
 - npm 11 printed "install scripts not yet covered by allowScripts" for argon2, prisma, @prisma/engines and esbuild; checked that argon2 hashing, `prisma generate`/`migrate` and tsx all work without them.
+
+### 2026-11-21 — P0 frontend and seed upload cleanup
+
+- Built `FS-03/client` (see the feature table). Added `resumeLessonId` to enrollments with a test.
+- Bugs found while clicking through and fixed: login ignored `?next=` when it differed from the role's home page; logout could land on the login page; a stale "not ready" message after editing; select widths; auth context lost on hot reload (dev only).
+- Seed now removes unreferenced upload files and logs the result.
+- Tests: server 68 passing, client 30 passing; typecheck and build clean.
+- Sample media for local checks: `FS-03/sample-media/bbb-60s-720p.mp4` (git-ignored), a 60-second 720p trim made with ffmpeg from the official Blender download. **Attribution for the README:** *Big Buck Bunny* © 2008 Blender Foundation, www.bigbuckbunny.org, licensed under CC BY 3.0.
