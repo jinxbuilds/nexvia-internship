@@ -1,0 +1,10 @@
+# Keep the build context small and free of local state.
+node_modules
+dist
+coverage
+src/generated
+*.log
+.env
+.env.*
+Dockerfile
+.dockerignore

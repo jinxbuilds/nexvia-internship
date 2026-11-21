@@ -38,7 +38,7 @@ Rule agreed with the user: **where the brief contradicts itself, choose the more
 | FS-04 attachments | S3 in the same AWS account. |
 | Payments | Stripe in **test mode** only (both projects). |
 | Live classes (FS-03) | LiveKit Cloud, free Build plan, with chat. |
-| Hosting (planned) | Frontends on **Vercel** (rewrite `/api/*` to the backend so cookies are first-party). Backends + workers on **Azure Container Apps** (Azure for Students credit; hybrid: always-on during review window, then scale to zero). Postgres on **Neon** free (never expires). Redis as a container. **Fallback:** Render free with the worker in the API container. Confirm after the Azure region/policy check. |
+| Hosting (confirmed) | Frontends on **Vercel**, global (rewrite `/api/*` to the backend so cookies are first-party). Backends, workers and Redis (as a container) on **Azure Container Apps** in region **southeastasia** (Azure for Students credit; allowed regions: eastasia, koreacentral, centralindia, malaysiawest, southeastasia; hybrid: always-on during review window, then scale to zero). Postgres on **Neon** free (never expires) in AWS **ap-southeast-1** (Singapore). AWS S3 in **ap-southeast-1**; CloudFront is global. |
 
 ## Tech stack (both projects)
 
