@@ -1,0 +1,37 @@
+import type { Role } from "../generated/prisma/client.js";
+
+const ALL: readonly Role[] = ["OWNER", "ADMIN", "MEMBER", "VIEWER"];
+const CONTRIBUTORS: readonly Role[] = ["OWNER", "ADMIN", "MEMBER"];
+const ADMINS: readonly Role[] = ["OWNER", "ADMIN"];
+const OWNERS: readonly Role[] = ["OWNER"];
+
+/** The single source of truth for what each workspace role may do. */
+export const PERMISSIONS = {
+  "workspace:read": ALL,
+  "workspace:update": OWNERS,
+  "workspace:delete": OWNERS,
+
+  "member:read": ALL,
+  "member:manage": ADMINS,
+
+  "project:read": ALL,
+  "project:write": ADMINS,
+
+  "board:read": ALL,
+  "board:write": ADMINS,
+
+  "sprint:read": ALL,
+  "sprint:write": ADMINS,
+
+  "issue:read": ALL,
+  "issue:write": CONTRIBUTORS,
+  "issue:delete": ADMINS,
+
+  "audit:read": ADMINS,
+} as const satisfies Record<string, readonly Role[]>;
+
+export type Permission = keyof typeof PERMISSIONS;
+
+export function can(role: Role, permission: Permission): boolean {
+  return (PERMISSIONS[permission] as readonly Role[]).includes(role);
+}

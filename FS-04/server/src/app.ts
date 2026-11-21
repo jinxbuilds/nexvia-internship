@@ -1,0 +1,61 @@
+import cookieParser from "cookie-parser";
+import express, { Router } from "express";
+import helmet from "helmet";
+import { pinoHttp } from "pino-http";
+import { logger } from "./lib/logger.js";
+import { prisma } from "./lib/prisma.js";
+import { buildRouter, type WorkspaceRoute } from "./lib/routes.js";
+import { requireAuth } from "./middleware/auth.js";
+import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
+import { loadWorkspace } from "./middleware/workspace-context.js";
+import { authRouter, type AuthRateLimit } from "./modules/auth/auth.routes.js";
+import { auditRoutes } from "./modules/audit/audit.routes.js";
+import { boardRoutes } from "./modules/boards/boards.routes.js";
+import { issueRoutes } from "./modules/issues/issues.routes.js";
+import { memberRoutes } from "./modules/members/members.routes.js";
+import { projectRoutes } from "./modules/projects/projects.routes.js";
+import { sprintRoutes } from "./modules/sprints/sprints.routes.js";
+import { workspaceRoutes, workspacesRouter } from "./modules/workspaces/workspaces.routes.js";
+
+/** Every route under /api/w/:workspaceSlug. Exported for the cross-tenant test suite. */
+export const WORKSPACE_ROUTES: readonly WorkspaceRoute[] = [
+  ...workspaceRoutes,
+  ...memberRoutes,
+  ...projectRoutes,
+  ...boardRoutes,
+  ...issueRoutes,
+  ...sprintRoutes,
+  ...auditRoutes,
+];
+
+export interface AppOptions {
+  authRateLimit?: AuthRateLimit;
+}
+
+export function createApp(options: AppOptions = {}) {
+  const app = express();
+  app.disable("x-powered-by");
+  // Behind exactly one proxy in production (Vercel rewrite / container ingress).
+  app.set("trust proxy", 1);
+
+  app.use(helmet());
+  app.use(express.json({ limit: "100kb" }));
+  app.use(cookieParser());
+  app.use(pinoHttp({ logger }));
+
+  app.get("/api/health", async (_req, res) => {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({ status: "ok" });
+  });
+
+  app.use("/api/auth", authRouter(options.authRateLimit ?? { windowMs: 15 * 60 * 1000, limit: 20 }));
+  app.use("/api/workspaces", requireAuth, workspacesRouter);
+
+  const tenant = Router({ mergeParams: true });
+  tenant.use(requireAuth, loadWorkspace, buildRouter(WORKSPACE_ROUTES));
+  app.use("/api/w/:workspaceSlug", tenant);
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+  return app;
+}
