@@ -18,9 +18,18 @@ interface RequestOptions {
   query?: Query;
 }
 
+/**
+ * API origin from build-time config. Leave VITE_API_BASE_URL empty in normal use: requests then go to
+ * the page's own origin (Vite proxy in dev, Vercel rewrite in production), which keeps the session
+ * cookie first-party. A different origin would need CORS and cross-site cookies on the server.
+ */
+function apiBase(): string {
+  return import.meta.env.VITE_API_BASE_URL?.trim() || window.location.origin;
+}
+
 /** Calls the FS-04 API. The session lives in an httpOnly cookie, so every request includes credentials. */
 export async function api<T>(path: string, { method = "GET", body, query }: RequestOptions = {}): Promise<T> {
-  const url = new URL(`/api${path}`, window.location.origin);
+  const url = new URL(`/api${path}`, apiBase());
   for (const [key, value] of Object.entries(query ?? {})) {
     if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, String(value));
   }
