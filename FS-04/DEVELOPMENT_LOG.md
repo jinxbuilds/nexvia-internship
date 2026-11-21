@@ -161,7 +161,17 @@ Production stack, set up 2026-11-21. Secret **values** live only in the git-igno
 - `az` from Git Bash: set `MSYS_NO_PATHCONV=1`, otherwise resource IDs such as `/subscriptions/...` are rewritten into Windows paths.
 - Seeding production from a developer machine: run with `NODE_ENV=development`, the direct URL and `DB_TRANSACTION_TIMEOUT_MS=30000` (about 68 ms per round trip to Singapore).
 
-**Production verification:** Planned. This runs after the first successful Vercel deploy and its results are recorded here.
+**Production verification (2026-11-21), Completed and tested.** The first Vercel build (commit `a709184`) succeeded. A script then made one request per feature through `https://nexvia-internship.vercel.app/api/...`, using the seeded accounts: **23/23 checks passed.**
+- Auth: login (200), me (200), logout (204, then me 401). Session cookie flags: `Path=/; HttpOnly; Secure; SameSite=Lax`.
+- Rate limiting: `RateLimit-Policy: "20-in-15min"`. The policy's partition key equals the hash of the test machine's own public IPv4, so behind Vercel + the Container Apps ingress the limiter keys on the real client (`TRUST_PROXY_HOPS=2`), not on a Vercel edge address.
+- Workspaces: list (200), create (201), delete (204).
+- Projects: list (200). Workflow: 4 statuses, 7 transitions. Boards: list and get board (200 / 200).
+- Issues: create (201, key `WEB-<n>`), list (200).
+- Kanban: illegal move To Do → In Review **409 `ILLEGAL_TRANSITION`**; legal move To Do → In Progress 200. The audit log contains the `issue.transitioned` entry.
+- Sprints: list (200), create (201). Members: list (200).
+- **Cross-tenant, as the globex-demo OWNER with acme-demo IDs: 404 on all four** (acme's slug; acme project ID, acme issue ID and a move of the acme issue, each through their own workspace).
+- The temporary workspace, issue and sprint were deleted afterwards (204 each). An earlier run that stopped part-way (a bug in the check script, not the app) left one workspace and issue; both were removed. Issue keys WEB-41 and WEB-42 were used by those test issues and are not reused.
+- Browser: the deployed SPA redirects to `/login`, `/api/auth/session` returns 200 through the rewrite, no console errors. An interactive sign-in and board drag in the browser was not part of this automated pass.
 
 ## Log
 
