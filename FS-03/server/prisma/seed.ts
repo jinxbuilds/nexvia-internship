@@ -19,7 +19,8 @@ import argon2 from "argon2";
 import { env } from "../src/config/env.js";
 import type { CourseLevel, Role } from "../src/generated/prisma/client.js";
 import { prisma } from "../src/lib/prisma.js";
-import { deleteStoredFiles } from "../src/storage/index.js";
+import { deleteStoredFiles, storage } from "../src/storage/index.js";
+import { removeOrphanedFiles } from "../src/storage/orphans.js";
 import { detectVideoType, SIGNATURE_LENGTH, type VideoMimeType } from "../src/storage/video-signature.js";
 import * as catalog from "../src/modules/catalog/catalog.service.js";
 import * as courses from "../src/modules/instructor/courses.service.js";
@@ -74,6 +75,19 @@ async function reset() {
   await prisma.course.deleteMany({ where: demoCourses });
   await prisma.user.deleteMany({ where: demoUsers });
   await deleteStoredFiles(files.map((f) => f.storageKey));
+}
+
+/**
+ * Removes files in the local uploads folder that no VideoAsset references
+ * (left over from earlier seeds, replaced uploads or interrupted runs), so
+ * re-seeding does not pile up copies. Files of non-demo courses are kept.
+ */
+async function sweepOrphanedUploads() {
+  if (storage.driver !== "LOCAL") return;
+  const assets = await prisma.videoAsset.findMany({ where: { driver: "LOCAL" }, select: { storageKey: true } });
+  const result = await removeOrphanedFiles(env.UPLOADS_DIR, assets.map((a) => a.storageKey));
+  const mb = (result.removedBytes / 1024 ** 2).toFixed(1);
+  console.log(`Uploads: removed ${result.removedFiles} unreferenced file(s) (${mb} MB), kept ${result.keptFiles} referenced by video assets.`);
 }
 
 async function createUser(role: Role, index: number, passwordHash: string): Promise<AuthUser> {
@@ -250,6 +264,7 @@ async function main() {
   for (const c of created) console.log(`  ${c.plan.outcome.padEnd(14)} ${c.plan.priceCents ? `$${(c.plan.priceCents / 100).toFixed(2)}` : "free"}\t${c.plan.title}`);
   console.log(video ? `Video lessons use ${video.filePath}` : "SEED_VIDEO_PATH not set: published courses have no video lessons.");
   console.log(`Enrollments: ${await prisma.enrollment.count({ where: { user: { email: { endsWith: `@${DEMO_DOMAIN}` } } } })}`);
+  await sweepOrphanedUploads();
 }
 
 main()
