@@ -5,6 +5,9 @@ import { CatalogPage } from "./catalog/CatalogPage";
 import { CoursePage } from "./catalog/CoursePage";
 import { Layout } from "./components/Layout";
 import { NotFoundPage } from "./components/NotFoundPage";
+import { CourseBuilderPage } from "./instructor/CourseBuilderPage";
+import { InstructorCoursesPage } from "./instructor/InstructorCoursesPage";
+import { NewCoursePage } from "./instructor/NewCoursePage";
 import { DashboardPage } from "./learn/DashboardPage";
 import { LoginPage } from "./pages/auth/LoginPage";
 import { RegisterPage } from "./pages/auth/RegisterPage";
@@ -37,6 +40,14 @@ export const routes: RouteObject[] = [
         children: [
           { path: "learn/:courseId", element: <PlayerPage /> },
           { path: "learn/:courseId/:lessonId", element: <PlayerPage /> },
+        ],
+      },
+      {
+        element: <RequireRole roles={["INSTRUCTOR"]} />,
+        children: [
+          { path: "teach", element: <InstructorCoursesPage /> },
+          { path: "teach/new", element: <NewCoursePage /> },
+          { path: "teach/courses/:courseId", element: <CourseBuilderPage /> },
         ],
       },
       { path: "*", element: <NotFoundPage /> },
