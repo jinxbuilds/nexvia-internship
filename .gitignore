@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Environment files (real values never committed)
+.env
+.env.*
+!.env.example
+
+# Build output
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Prisma generated client
+**/src/generated/
+
+# Logs and temp
+*.log
+npm-debug.log*
+tmp/
+.tmp/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
