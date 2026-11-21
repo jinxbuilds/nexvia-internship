@@ -1,3 +1,14 @@
+/**
+ * Resolves an API path ("/api/...") against the configured API origin. Leave VITE_API_BASE_URL empty
+ * in normal use: paths then stay on the page's own origin (Vite proxy in dev, Vercel rewrite in
+ * production), which keeps the session cookie first-party. A different origin would need CORS and
+ * cross-site cookies on the server. Also used for URLs the API returns (upload targets, video streams).
+ */
+export function apiUrl(path: string): string {
+  const base = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/, "");
+  return base && path.startsWith("/") ? `${base}${path}` : path;
+}
+
 /** Error body the API sends for every non-2xx response: { error: { code, message, details? } }. */
 export class ApiError extends Error {
   constructor(
@@ -26,11 +37,11 @@ async function toApiError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, "HTTP_ERROR", res.status >= 500 ? "The server is not responding" : res.statusText);
 }
 
-/** JSON request to the API on the same origin; the session cookie goes along automatically. */
+/** JSON request to the API (same origin by default); the session cookie goes along automatically. */
 export async function api<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, {
+    res = await fetch(apiUrl(path), {
       method: init.method ?? "GET",
       credentials: "include",
       headers: init.body === undefined ? { Accept: "application/json" } : { Accept: "application/json", "Content-Type": "application/json" },
@@ -58,7 +69,7 @@ export function uploadFile<T>(
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open(target.method, target.url);
+    xhr.open(target.method, apiUrl(target.url));
     xhr.withCredentials = true;
     for (const [name, value] of Object.entries(target.headers)) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = (e) => {

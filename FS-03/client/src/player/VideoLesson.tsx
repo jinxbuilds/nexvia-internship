@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
+import { apiUrl } from "../api/client";
 import { learn } from "../api/endpoints";
 import type { LessonContent } from "../api/types";
 import { Alert } from "../components/ui";
@@ -43,7 +44,7 @@ export function VideoLesson({ lesson, isLearner }: { lesson: LessonContent; isLe
       <div className="overflow-hidden rounded-lg bg-black">
         <video
           ref={videoRef}
-          src={streamUrl}
+          src={apiUrl(streamUrl)}
           controls
           preload="metadata"
           playsInline
