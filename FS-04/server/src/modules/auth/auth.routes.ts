@@ -22,5 +22,6 @@ export function authRouter(rate: AuthRateLimit): Router {
   router.post("/login", credentialsLimiter, controller.login);
   router.post("/logout", controller.logout);
   router.get("/me", requireAuth, controller.me);
+  router.get("/session", controller.session);
   return router;
 }

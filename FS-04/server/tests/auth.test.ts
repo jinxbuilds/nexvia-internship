@@ -65,6 +65,27 @@ describe("auth", () => {
     expect(me.body.workspaces).toEqual([expect.objectContaining({ name: "Me Workspace", role: "OWNER" })]);
   });
 
+  it("reports the session state from /session without a 401", async () => {
+    const anonymous = await request(app).get("/api/auth/session");
+    expect(anonymous.status).toBe(200);
+    expect(anonymous.body).toEqual({ user: null });
+    expect(anonymous.headers["cache-control"]).toBe("no-store");
+
+    const forged = await request(app).get("/api/auth/session").set("Cookie", "fs04_session=not-a-jwt");
+    expect(forged.status).toBe(200);
+    expect(forged.body).toEqual({ user: null });
+
+    const user = await registerUser("Session");
+    await user.agent.post("/api/workspaces").send({ name: "Session Workspace" });
+    const signedIn = await user.agent.get("/api/auth/session");
+    expect(signedIn.status).toBe(200);
+    expect(signedIn.body.user).toMatchObject({ id: user.id, email: user.email });
+    expect(signedIn.body.user.workspaces).toEqual([expect.objectContaining({ name: "Session Workspace", role: "OWNER" })]);
+
+    await user.agent.post("/api/auth/logout");
+    expect((await user.agent.get("/api/auth/session")).body).toEqual({ user: null });
+  });
+
   it("rejects requests without a valid session", async () => {
     expect((await request(app).get("/api/auth/me")).status).toBe(401);
     const forged = await request(app).get("/api/auth/me").set("Cookie", "fs04_session=not-a-jwt");
