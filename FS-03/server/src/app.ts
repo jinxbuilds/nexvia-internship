@@ -6,6 +6,9 @@ import { logger } from "./lib/logger.js";
 import { prisma } from "./lib/prisma.js";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
 import { authRouter, type AuthRateLimit } from "./modules/auth/auth.routes.js";
+import { catalogRouter } from "./modules/catalog/catalog.routes.js";
+import { instructorRouter } from "./modules/instructor/instructor.routes.js";
+import { reviewRouter } from "./modules/review/review.routes.js";
 
 export interface AppOptions {
   authRateLimit?: AuthRateLimit;
@@ -29,6 +32,9 @@ export function createApp(options: AppOptions = {}) {
   });
 
   app.use("/api/auth", authRouter(options.authRateLimit ?? { windowMs: 15 * 60 * 1000, limit: 20 }));
+  app.use("/api/courses", catalogRouter);
+  app.use("/api/instructor", instructorRouter);
+  app.use("/api/admin", reviewRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
