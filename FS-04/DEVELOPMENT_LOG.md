@@ -15,9 +15,9 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 | Repo scaffold, docker compose (Postgres 16, Redis 7), `.env.example` | Completed and tested | Host ports 5433 / 6380. Init script creates `fs04_dev` and `fs04_test`. |
 | Express 5 + TS strict + Prisma 7.10.1 (adapter-pg, `prisma.config.ts`) | Completed and tested | Prisma, @prisma/client and @prisma/adapter-pg pinned to exactly 7.10.1. |
 | Schema and initial migration | Completed and tested | Compound FKs `(workspaceId, xId)` on every tenant-owned relation. |
-| Auth: register / login / logout / me | Completed and tested | argon2id, HS256 JWT in an httpOnly SameSite=Lax cookie (Secure in production), rate limit on register/login. |
+| Auth: register / login / logout / me / session | Completed and tested | argon2id, HS256 JWT in an httpOnly SameSite=Lax cookie (Secure in production), rate limit on register/login. `GET /api/auth/session` returns `{ user: null }` (200) when signed out, so restoring the session on page load never produces a 401. |
 | Workspaces, members, roles | Completed and tested | Adding a member = adding an already-registered user by email (see deviations). |
-| RBAC middleware + single permission map | Completed and tested | `src/auth/permissions.ts`; each route declares its permission in its `*.routes.ts`. |
+| RBAC middleware + single permission map | Completed and tested | `src/auth/permissions.ts`; each route declares its permission in its `*.routes.ts`. `GET /api/w/:slug` also returns the caller's `permissions` so the client hides actions without a second copy of the map. |
 | Tenant-scoped Prisma client extension | Completed and tested | `src/lib/tenant-prisma.ts`, exposed as `req.ctx.db`. |
 | Projects (with default workflow + default board) | Completed and tested | |
 | Boards (CRUD + column view) | Completed and tested | KANBAN shows all issues not in a completed sprint; SCRUM shows the active sprint. |
@@ -27,15 +27,24 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 | Move issue between sprints / backlog | Completed and tested | |
 | Sprints: CRUD, start (one active per project), complete (carry over) | Completed and tested | One-active rule also enforced by a partial unique index. |
 | Audit log (write + read endpoint) | Completed and tested | Before/after JSON of changed fields only. |
-| Vitest + Supertest suites incl. cross-tenant isolation | Completed and tested | 49 tests, real Postgres (`fs04_test`). |
-| Faker seed | Completed and tested | Run manually twice against `fs04_dev`; not part of the automated suite. |
-| React client (login, workspace switcher, Kanban with dnd-kit) | Planned | `client/` is empty. |
+| Vitest + Supertest suites incl. cross-tenant isolation | Completed and tested | 52 tests, real Postgres (`fs04_test`). |
+| Faker seed | Completed and tested | Run manually against `fs04_dev`; not part of the automated suite. |
+| Client scaffold: Vite + React 19 + TS strict + Tailwind 4, React Router, TanStack Query, RHF + Zod | Completed and tested | Dev proxy `/api` → `localhost:4000` (mirrors the planned Vercel rewrite). |
+| Client auth: register, login, logout, session restore, protected routes | Completed and tested | RTL tests + manual check. |
+| Workspaces: list, create, switch (slug in URL) | Completed and tested | Manual check (not covered by component tests). |
+| Members page: list, add by email, change role, remove/leave | Completed and tested | Manual check (not covered by component tests). |
+| Projects: list, create (opens the board) | Completed and tested | Manual check. |
+| Kanban board (dnd-kit): columns from workflow, move between columns, reorder, optimistic update + rollback | Completed and tested | RTL tests (render, viewer mode, keyboard drag success, 409 and 403 rollback) + pure `planMove` tests + manual pointer drags. |
+| Issue create/edit dialog (key, title, description, type, priority, assignee, points, sprint) | Completed and tested | Manual check; read-only for VIEWER, delete for OWNER/ADMIN. |
+| Backlog & sprints: create, move issues, start, complete (carry over), delete planned | Completed and tested | Manual check. |
+| Audit log page (OWNER/ADMIN), filter + "load older" | Completed and tested | Manual check; non-admins are redirected. |
+| Role-aware UI (actions hidden per permission) | Completed and tested | Checked as OWNER and VIEWER; server still enforces everything. |
+| Loading / empty / error states, tablet layout | Completed and tested | Checked at 768×1024; nav collapses below `lg`. |
 
 ### P1 — remaining brief milestones
 
 | Feature | Status |
 |---|---|
-| Kanban drag-and-drop UI (dnd-kit, optimistic update with rollback) | Planned |
 | Custom workflows (edit statuses/transitions) | Planned |
 | Comments | Planned |
 | Attachments (S3) | Planned |
@@ -83,6 +92,10 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 - **`npm audit`:** reports 3 high-severity findings, all one chain: `prisma` CLI → `@prisma/config` → `effect` (ReDoS in `Schema.TemplateLiteral`). It is a dev dependency used only by the CLI, not in the server runtime. The suggested `audit fix --force` would downgrade to Prisma 6, which conflicts with the pinned Prisma 7, so it was not applied. Re-check on the next Prisma 7 patch release.
 - **Interactive transactions:** the default Prisma timeout (5 s) applies. This is fine for current workloads.
 - **CSRF:** for now, protection relies on the `SameSite=Lax` cookie plus JSON-only endpoints. A CSRF token is not implemented.
+- **Backlog page size:** the backlog loads a project's issues in one request, capped at 200 (the API's maximum). Beyond that it shows a "showing the first N of M" notice; pagination is not implemented.
+- **Board moves while another move is pending:** each drag sends its own request. A second drag before the first finishes works, but if the first is rejected the rollback restores the board as it was before the first drag, then the board is refetched from the server.
+- **Client bundle size:** the production build is one chunk of just over 500 kB (Vite warns). Route-level code splitting is not done yet.
+- **`.claude/launch.json`** (repo root) holds the local dev-server launch config used for the manual check. It is local tooling and is not part of the project commits.
 
 ---
 
@@ -118,6 +131,45 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 - Seed: 9 demo users (`@demo.test`), 2 workspaces, 3 projects, 9 sprints (completed/active/planned), 120 issues. All of it goes through the service layer, so audit entries and transitions are real. Re-running the seed replaces only the demo data.
 - Smoke test with `npm run dev`-equivalent: logged in as a seeded owner, listed projects, loaded the scrum board for the active sprint, and got 404 on the other demo workspace.
 
+### 2026-11-21 — P0 frontend
+
+**Done**
+- Server additions (with tests, 52/52 passing):
+  - `GET /api/w/:slug` now includes `permissions` for the caller's role.
+  - New `GET /api/auth/session`: 200 with the profile or `{ user: null }`.
+- Client in `FS-04/client`, every page backed by the real API (no mock data in the app):
+  - Login, register, logout and session restore.
+  - Workspace list, create and switch.
+  - Projects, members and audit log pages.
+  - Kanban board with dnd-kit: pointer and keyboard dragging, optimistic update with rollback, the server's message shown on 409/403.
+  - Issue create/edit dialog.
+  - Backlog and sprints page.
+- Client tests (Vitest + React Testing Library + MSW, which intercepts fetch inside tests only): **17/17 passing**.
+  - `auth` (5): session restore, redirect + return to `next`, wrong password, form validation, logout.
+  - `board` (6): column rendering, scrum empty state, viewer read-only mode, keyboard drag success, 409 rollback with the optimistic state checked while the request is pending, 403 rollback.
+  - `moveLogic` (6): pure move planning and the transition check.
+  - Mutation check: with the rollback (and refetch) removed from `useMoveIssue`, both rollback tests fail.
+- Bugs found and fixed during testing:
+  - The issue dialog dropped the current sprint when its options loaded late, so saving would have moved the issue to the backlog. The form now renders only after the issue, members and sprints have loaded.
+  - After signing in from a redirect, the app went to `/` instead of `?next=`.
+  - Pointer drops picked the wrong column (`closestCorners`). Now pointer-first collision detection, preferring cards over columns.
+  - Visually hidden buttons in off-screen cards caused a page-wide horizontal scrollbar.
+  - The logout request showed as aborted because the empty 204 body was never read.
+  - The create dialog focused the Close button instead of the title.
+- Manual check, with docker compose + API + Vite dev server running, in the in-app browser:
+  - Signed in as the seeded Acme OWNER:
+    - projects;
+    - board: legal drag; illegal To Do → In Review drag rejected with the workflow message and rolled back; reorder within a column, still in place after reload;
+    - edited and created issues;
+    - backlog: created a sprint, moved an issue, completed a sprint with carry-over, started the next one;
+    - members: added a user and changed a role;
+    - audit log: filter and "load older";
+    - created a workspace and a project; added a Kanban board to it;
+    - logged out; registered a new account.
+  - Signed in as the seeded VIEWER: no write actions anywhere, drag disabled, issue dialog read-only, `/audit` redirects.
+  - Tablet width (768×1024): no page-level horizontal scroll; the navigation collapses into a menu.
+  - Final clean pass in a fresh tab after reseeding (OWNER, then VIEWER): **no console errors or warnings, and every API request returned 2xx.** Non-2xx responses seen only in earlier, deliberate steps: the illegal move (409), a workspace the user is not in (404), and the API briefly offline during a restart (502).
+
 **Next**
-- React client: auth pages, workspace switcher, and a Kanban board with dnd-kit and optimistic moves.
 - P1 backend: custom workflows, comments, attachments, invitations, BullMQ jobs, Stripe.
+- FS-04 README with setup, architecture and deviations.
