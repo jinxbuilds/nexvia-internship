@@ -26,3 +26,6 @@ tmp/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local Claude Code tooling (e.g. dev-server launch config)
+.claude/

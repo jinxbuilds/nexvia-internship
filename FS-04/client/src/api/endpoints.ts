@@ -1,0 +1,130 @@
+import { api } from "./client";
+import type {
+  AuditEntry,
+  Board,
+  BoardKind,
+  BoardView,
+  IssueCard,
+  IssueDetail,
+  IssuePriority,
+  IssueType,
+  ListResponse,
+  Me,
+  Member,
+  Project,
+  Role,
+  Sprint,
+  User,
+  Workflow,
+  Workspace,
+  WorkspaceSummary,
+} from "./types";
+
+const w = (slug: string) => `/w/${encodeURIComponent(slug)}`;
+
+/** TanStack Query keys. Everything under one workspace starts with ["w", slug]. */
+export const keys = {
+  me: ["me"] as const,
+  workspaces: ["workspaces"] as const,
+  workspace: (slug: string) => ["w", slug] as const,
+  members: (slug: string) => ["w", slug, "members"] as const,
+  projects: (slug: string) => ["w", slug, "projects"] as const,
+  project: (slug: string, projectId: string) => ["w", slug, "projects", projectId] as const,
+  workflow: (slug: string, projectId: string) => ["w", slug, "workflow", projectId] as const,
+  boards: (slug: string, projectId: string) => ["w", slug, "boards", projectId] as const,
+  board: (slug: string, boardId: string) => ["w", slug, "board", boardId] as const,
+  boardsAll: (slug: string) => ["w", slug, "board"] as const,
+  issues: (slug: string, projectId: string) => ["w", slug, "issues", projectId] as const,
+  issuesAll: (slug: string) => ["w", slug, "issues"] as const,
+  issue: (slug: string, issueId: string) => ["w", slug, "issue", issueId] as const,
+  sprints: (slug: string, projectId: string) => ["w", slug, "sprints", projectId] as const,
+  audit: (slug: string, entityType: string) => ["w", slug, "audit", entityType] as const,
+};
+
+// --- auth ---
+export const authApi = {
+  /** Current session: `{ user: null }` (200) when signed out. */
+  session: () => api<{ user: Me | null }>("/auth/session"),
+  login: (body: { email: string; password: string }) => api<User>("/auth/login", { method: "POST", body }),
+  register: (body: { email: string; name: string; password: string }) =>
+    api<User>("/auth/register", { method: "POST", body }),
+  logout: () => api<void>("/auth/logout", { method: "POST" }),
+};
+
+// --- workspaces & members ---
+export const workspaceApi = {
+  list: () => api<ListResponse<WorkspaceSummary>>("/workspaces"),
+  create: (body: { name: string; slug?: string }) => api<WorkspaceSummary>("/workspaces", { method: "POST", body }),
+  get: (slug: string) => api<Workspace>(w(slug)),
+  members: (slug: string) => api<ListResponse<Member>>(`${w(slug)}/members`),
+  addMember: (slug: string, body: { email: string; role: Role }) =>
+    api<Member>(`${w(slug)}/members`, { method: "POST", body }),
+  changeRole: (slug: string, userId: string, role: Role) =>
+    api<Member>(`${w(slug)}/members/${userId}`, { method: "PATCH", body: { role } }),
+  removeMember: (slug: string, userId: string) => api<void>(`${w(slug)}/members/${userId}`, { method: "DELETE" }),
+};
+
+// --- projects, workflow, boards ---
+export const projectApi = {
+  list: (slug: string) => api<ListResponse<Project>>(`${w(slug)}/projects`),
+  get: (slug: string, projectId: string) => api<Project>(`${w(slug)}/projects/${projectId}`),
+  create: (slug: string, body: { key: string; name: string; description?: string }) =>
+    api<Project>(`${w(slug)}/projects`, { method: "POST", body }),
+  workflow: (slug: string, projectId: string) => api<Workflow>(`${w(slug)}/projects/${projectId}/workflow`),
+  boards: (slug: string, projectId: string) => api<ListResponse<Board>>(`${w(slug)}/projects/${projectId}/boards`),
+  createBoard: (slug: string, projectId: string, body: { name: string; kind: BoardKind }) =>
+    api<Board>(`${w(slug)}/projects/${projectId}/boards`, { method: "POST", body }),
+  board: (slug: string, boardId: string) => api<BoardView>(`${w(slug)}/boards/${boardId}`),
+};
+
+// --- issues ---
+export interface IssueInput {
+  title: string;
+  description?: string | null;
+  type: IssueType;
+  priority: IssuePriority;
+  storyPoints?: number | null;
+  assigneeId?: string | null;
+  sprintId?: string | null;
+}
+
+export interface MoveInput {
+  statusId: string;
+  prevIssueId: string | null;
+  nextIssueId: string | null;
+}
+
+export const issueApi = {
+  list: (slug: string, projectId: string, query: { limit?: number } = {}) =>
+    api<{ data: IssueCard[]; total: number }>(`${w(slug)}/projects/${projectId}/issues`, { query }),
+  get: (slug: string, issueId: string) => api<IssueDetail>(`${w(slug)}/issues/${issueId}`),
+  create: (slug: string, projectId: string, body: IssueInput) =>
+    api<IssueDetail>(`${w(slug)}/projects/${projectId}/issues`, { method: "POST", body }),
+  update: (slug: string, issueId: string, body: Partial<Omit<IssueInput, "sprintId">>) =>
+    api<IssueDetail>(`${w(slug)}/issues/${issueId}`, { method: "PATCH", body }),
+  remove: (slug: string, issueId: string) => api<void>(`${w(slug)}/issues/${issueId}`, { method: "DELETE" }),
+  move: (slug: string, issueId: string, body: MoveInput) =>
+    api<IssueDetail>(`${w(slug)}/issues/${issueId}/move`, { method: "POST", body }),
+  setSprint: (slug: string, issueId: string, sprintId: string | null) =>
+    api<IssueDetail>(`${w(slug)}/issues/${issueId}/sprint`, { method: "POST", body: { sprintId } }),
+};
+
+// --- sprints ---
+export const sprintApi = {
+  list: (slug: string, projectId: string) => api<ListResponse<Sprint>>(`${w(slug)}/projects/${projectId}/sprints`),
+  create: (slug: string, projectId: string, body: { name: string; goal?: string; startDate?: string; endDate?: string }) =>
+    api<Sprint>(`${w(slug)}/projects/${projectId}/sprints`, { method: "POST", body }),
+  start: (slug: string, sprintId: string) => api<Sprint>(`${w(slug)}/sprints/${sprintId}/start`, { method: "POST", body: {} }),
+  complete: (slug: string, sprintId: string, moveOpenIssuesTo: string | null) =>
+    api<Sprint & { summary: { completedIssues: number; movedIssues: number } }>(
+      `${w(slug)}/sprints/${sprintId}/complete`,
+      { method: "POST", body: { moveOpenIssuesTo } },
+    ),
+  remove: (slug: string, sprintId: string) => api<void>(`${w(slug)}/sprints/${sprintId}`, { method: "DELETE" }),
+};
+
+// --- audit ---
+export const auditApi = {
+  list: (slug: string, query: { entityType?: string; before?: string; limit?: number }) =>
+    api<{ data: AuditEntry[]; nextBefore: string | null }>(`${w(slug)}/audit-log`, { query }),
+};
