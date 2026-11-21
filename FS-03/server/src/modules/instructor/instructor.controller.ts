@@ -1,6 +1,8 @@
 import type { Request, Response } from "express";
 import { userOf } from "../../middleware/auth.js";
 import { parseId } from "../../lib/validation.js";
+import * as quizzes from "../quizzes/quizzes.service.js";
+import { saveQuizSchema } from "../quizzes/quizzes.schemas.js";
 import * as courses from "./courses.service.js";
 import * as curriculum from "./curriculum.service.js";
 import {
@@ -81,4 +83,13 @@ export async function deleteLesson(req: Request, res: Response) {
 export async function reorderLessons(req: Request, res: Response) {
   const { lessonIds } = lessonOrderSchema.parse(req.body);
   res.json({ data: await curriculum.reorderLessons(sectionId(req), userOf(req).id, lessonIds) });
+}
+
+// Quiz builder
+export async function getQuiz(req: Request, res: Response) {
+  res.json(await quizzes.getForInstructor(lessonId(req), userOf(req).id));
+}
+
+export async function saveQuiz(req: Request, res: Response) {
+  res.json(await quizzes.save(lessonId(req), userOf(req).id, saveQuizSchema.parse(req.body)));
 }

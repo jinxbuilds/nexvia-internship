@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
+import * as videos from "../videos/videos.controller.js";
 import * as c from "./instructor.controller.js";
 
 /** Mounted at /api/instructor. Every route acts on the caller's own courses only. */
@@ -22,3 +23,9 @@ instructorRouter.post("/sections/:sectionId/lessons", c.createLesson);
 instructorRouter.put("/sections/:sectionId/lessons/order", c.reorderLessons);
 instructorRouter.patch("/lessons/:lessonId", c.updateLesson);
 instructorRouter.delete("/lessons/:lessonId", c.deleteLesson);
+
+instructorRouter.get("/lessons/:lessonId/quiz", c.getQuiz);
+instructorRouter.put("/lessons/:lessonId/quiz", c.saveQuiz);
+
+instructorRouter.post("/lessons/:lessonId/video", videos.createUpload);
+instructorRouter.put("/videos/:assetId/content", videos.uploadContent);

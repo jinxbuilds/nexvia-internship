@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { assertEditable, findOwnedCourse } from "../../lib/course-access.js";
 import { conflict, unprocessable } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
+import { deleteStoredFiles } from "../../storage/index.js";
 import type { CreateCourseInput, UpdateCourseInput } from "./instructor.schemas.js";
 
 function slugify(title: string): string {
@@ -61,8 +62,13 @@ export async function remove(courseId: string, instructorId: string) {
   if (course.status !== "DRAFT" && course.status !== "REJECTED") {
     throw conflict("Only draft or rejected courses can be deleted", "COURSE_NOT_DELETABLE");
   }
+  const videos = await prisma.videoAsset.findMany({
+    where: { lesson: { section: { courseId: course.id } } },
+    select: { storageKey: true },
+  });
   // Enrollment -> Course is ON DELETE RESTRICT, so a course with students cannot be removed.
   await prisma.course.delete({ where: { id: course.id } });
+  await deleteStoredFiles(videos.map((v) => v.storageKey));
 }
 
 export interface ReadinessIssue {

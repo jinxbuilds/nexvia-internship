@@ -1,0 +1,133 @@
+import { assertLearner, loadLessonForViewer, resolveCourseViewer } from "../../lib/course-access.js";
+import { conflict, notFound } from "../../lib/errors.js";
+import { prisma } from "../../lib/prisma.js";
+import { courseProgress, markLessonComplete } from "../../lib/progress.js";
+import type { AuthUser } from "../../types/express.js";
+
+/** The student's courses with their completion percentage. */
+export async function myEnrollments(userId: string) {
+  const enrollments = await prisma.enrollment.findMany({
+    where: { userId },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      source: true,
+      createdAt: true,
+      course: { select: { id: true, slug: true, title: true, subtitle: true, category: true, level: true, instructor: { select: { id: true, name: true } } } },
+    },
+  });
+  return Promise.all(enrollments.map(async (e) => ({ ...e, progress: await courseProgress(userId, e.course.id) })));
+}
+
+/** The course player: outline plus the viewer's per-lesson progress. */
+export async function coursePlayer(courseId: string, user: AuthUser) {
+  const course = await prisma.course.findUnique({
+    where: { id: courseId },
+    select: {
+      id: true,
+      slug: true,
+      title: true,
+      status: true,
+      instructorId: true,
+      instructor: { select: { id: true, name: true } },
+      sections: {
+        orderBy: { position: "asc" },
+        select: {
+          id: true,
+          title: true,
+          position: true,
+          lessons: {
+            orderBy: { position: "asc" },
+            select: {
+              id: true,
+              title: true,
+              type: true,
+              position: true,
+              durationSeconds: true,
+              progress: { where: { userId: user.id }, select: { completedAt: true, videoPositionSeconds: true } },
+            },
+          },
+        },
+      },
+    },
+  });
+  if (!course) throw notFound("Course");
+  const viewer = await resolveCourseViewer(course, user);
+
+  const { instructorId: _instructorId, ...rest } = course;
+  return {
+    ...rest,
+    viewer,
+    sections: course.sections.map((s) => ({
+      ...s,
+      lessons: s.lessons.map(({ progress, ...lesson }) => ({
+        ...lesson,
+        completedAt: progress[0]?.completedAt ?? null,
+        videoPositionSeconds: progress[0]?.videoPositionSeconds ?? 0,
+      })),
+    })),
+    progress: viewer === "ENROLLED" ? await courseProgress(user.id, course.id) : null,
+  };
+}
+
+/** One lesson's content. Quiz questions are served separately (see quizzes module). */
+export async function lesson(lessonId: string, user: AuthUser) {
+  const { lesson, course, viewer } = await loadLessonForViewer(lessonId, user);
+  const [video, quiz, progress] = await Promise.all([
+    prisma.videoAsset.findUnique({ where: { lessonId }, select: { status: true, mimeType: true } }),
+    prisma.quiz.findUnique({ where: { lessonId }, select: { id: true, passingScore: true, _count: { select: { questions: true } } } }),
+    prisma.lessonProgress.findUnique({
+      where: { userId_lessonId: { userId: user.id, lessonId } },
+      select: { completedAt: true, videoPositionSeconds: true },
+    }),
+  ]);
+  const playable = video && (video.status === "UPLOADED" || video.status === "READY");
+
+  return {
+    id: lesson.id,
+    title: lesson.title,
+    type: lesson.type,
+    position: lesson.position,
+    durationSeconds: lesson.durationSeconds,
+    textContent: lesson.textContent,
+    section: { id: lesson.section.id, title: lesson.section.title },
+    course: { id: course.id, slug: course.slug, title: course.title },
+    viewer,
+    video:
+      lesson.type === "VIDEO"
+        ? {
+            status: video?.status ?? null,
+            mimeType: video?.mimeType ?? null,
+            streamUrl: playable ? `/api/lessons/${lesson.id}/video` : null,
+          }
+        : null,
+    quiz: quiz ? { id: quiz.id, passingScore: quiz.passingScore, questionCount: quiz._count.questions } : null,
+    progress: progress ?? { completedAt: null, videoPositionSeconds: 0 },
+  };
+}
+
+export async function saveVideoPosition(lessonId: string, user: AuthUser, positionSeconds: number) {
+  const { lesson, viewer } = await loadLessonForViewer(lessonId, user);
+  assertLearner(viewer);
+  if (lesson.type !== "VIDEO") throw conflict("Only video lessons have a playback position", "NOT_A_VIDEO_LESSON");
+  return prisma.lessonProgress.upsert({
+    where: { userId_lessonId: { userId: user.id, lessonId } },
+    create: { userId: user.id, lessonId, videoPositionSeconds: positionSeconds },
+    update: { videoPositionSeconds: positionSeconds },
+    select: { lessonId: true, completedAt: true, videoPositionSeconds: true },
+  });
+}
+
+export async function completeLesson(lessonId: string, user: AuthUser) {
+  const { lesson, course, viewer } = await loadLessonForViewer(lessonId, user);
+  assertLearner(viewer);
+  if (lesson.type === "QUIZ") {
+    throw conflict("A quiz lesson is completed by passing its quiz", "QUIZ_COMPLETION_REQUIRED");
+  }
+  const progress = await markLessonComplete(user.id, lessonId);
+  return {
+    lessonId,
+    completedAt: progress.completedAt,
+    courseProgress: await courseProgress(user.id, course.id),
+  };
+}

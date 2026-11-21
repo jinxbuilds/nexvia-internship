@@ -1,6 +1,7 @@
 import { assertEditable, findOwnedCourse, findOwnedLesson, findOwnedSection } from "../../lib/course-access.js";
 import { assertSameSet, rewritePositions } from "../../lib/ordering.js";
 import { prisma } from "../../lib/prisma.js";
+import { deleteStoredFiles } from "../../storage/index.js";
 import type { CreateLessonInput, UpdateLessonInput } from "./instructor.schemas.js";
 
 // --- Sections --------------------------------------------------------------
@@ -23,6 +24,10 @@ export async function renameSection(sectionId: string, instructorId: string, tit
 export async function deleteSection(sectionId: string, instructorId: string) {
   const section = await findOwnedSection(sectionId, instructorId);
   assertEditable(section.course);
+  const videos = await prisma.videoAsset.findMany({
+    where: { lesson: { sectionId } },
+    select: { storageKey: true },
+  });
   await prisma.$transaction(async (tx) => {
     await tx.section.delete({ where: { id: sectionId } });
     const rest = await tx.section.findMany({ where: { courseId: section.courseId }, orderBy: { position: "asc" } });
@@ -31,6 +36,7 @@ export async function deleteSection(sectionId: string, instructorId: string) {
       (id, position) => tx.section.update({ where: { id }, data: { position } }),
     );
   });
+  await deleteStoredFiles(videos.map((v) => v.storageKey));
 }
 
 export async function reorderSections(courseId: string, instructorId: string, sectionIds: string[]) {
@@ -69,6 +75,7 @@ export async function updateLesson(lessonId: string, instructorId: string, input
 export async function deleteLesson(lessonId: string, instructorId: string) {
   const lesson = await findOwnedLesson(lessonId, instructorId);
   assertEditable(lesson.section.course);
+  const video = await prisma.videoAsset.findUnique({ where: { lessonId }, select: { storageKey: true } });
   await prisma.$transaction(async (tx) => {
     await tx.lesson.delete({ where: { id: lessonId } });
     const rest = await tx.lesson.findMany({ where: { sectionId: lesson.sectionId }, orderBy: { position: "asc" } });
@@ -77,6 +84,7 @@ export async function deleteLesson(lessonId: string, instructorId: string) {
       (id, position) => tx.lesson.update({ where: { id }, data: { position } }),
     );
   });
+  if (video) await deleteStoredFiles([video.storageKey]);
 }
 
 export async function reorderLessons(sectionId: string, instructorId: string, lessonIds: string[]) {
