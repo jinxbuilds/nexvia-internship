@@ -93,7 +93,7 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 - **pg deprecation warning in tests:** pg 8.23 warns "Calling client.query() when the client is already executing a query". The stack trace shows it comes from inside `@prisma/adapter-pg` (parallel relation loads inside an interactive transaction), not from our code. It is harmless with pg 8. Re-check when upgrading Prisma or pg.
 - **`npm audit`:** reports 3 high-severity findings, all one chain: `prisma` CLI → `@prisma/config` → `effect` (ReDoS in `Schema.TemplateLiteral`). Since the production image runs `prisma migrate deploy` on start, `prisma` is now a production dependency, so this package ships in the runtime image (`npm audit --omit=dev` reports it). The API process never loads it; only the migrate step does, and only on our own config and schema, with no user input. The suggested `audit fix --force` would downgrade to Prisma 6, which conflicts with the pinned Prisma 7, so it was not applied. Re-check on the next Prisma 7 patch release.
 - **Runtime image size (790 MB):** about 250 MB is the Prisma CLI and what it pulls in (Studio, `@prisma/dev` with pglite, a TypeScript binary). That is the cost of migrating on start. If it matters, migrations can move to a separate one-off job image and the API image drops the CLI.
-- **`vercel.json` backend host is a placeholder** (`REPLACE-WITH-FS04-API-HOST...`). A static `vercel.json` cannot read environment variables in rewrites. `vercel.ts` was considered and not used: its docs do not mark it generally available, its helpers need the extra `@vercel/config` package, and environment variables in rewrite destinations are not documented. Replace the host after the API is deployed.
+- **`vercel.json` hardcodes the backend host.** A static `vercel.json` cannot read environment variables in rewrites. `vercel.ts` was considered and not used: its docs do not mark it generally available, its helpers need the extra `@vercel/config` package, and environment variables in rewrite destinations are not documented. If the Container App is recreated under another name or environment, update the host (see "Deployment").
 - **Interactive transactions:** the default Prisma timeout (5 s) applies. This is fine for current workloads.
 - **CSRF:** for now, protection relies on the `SameSite=Lax` cookie plus JSON-only endpoints. A CSRF token is not implemented.
 - **Backlog page size:** the backlog loads a project's issues in one request, capped at 200 (the API's maximum). Beyond that it shows a "showing the first N of M" notice; pagination is not implemented.
@@ -124,6 +124,44 @@ Measured locally on 2026-11-21: Docker Desktop 29.9.3 on Windows 11, 16 CPUs, 8 
 About two thirds of the cold start is the migrate step. These are local numbers; Azure Container Apps adds image pull and scheduling time on a scale-from-zero start.
 
 ---
+
+## Deployment
+
+Production stack, set up 2026-11-21. Secret **values** live only in the git-ignored `FS-04/.env.production.local` and in Container App secrets; this section lists names only.
+
+| Layer | Resource | Where / value |
+|---|---|---|
+| Frontend | Vercel project `nexvia-internship` (Hobby), root directory `FS-04/client`, Vite preset | https://nexvia-internship.vercel.app |
+| API proxy | `FS-04/client/vercel.json` rewrites `/api/*` to the API host, so the session cookie stays first-party | — |
+| Azure subscription | Azure for Students | region **southeastasia** |
+| Resource group | `rg-nexvia` | plus the platform-managed `ME_cae-nexvia_rg-nexvia_southeastasia` (do not edit) |
+| Logs | Log Analytics workspace `log-nexvia`, 30-day retention | — |
+| Network | VNet `vnet-nexvia` (10.20.0.0/16), subnet `snet-cae` (10.20.0.0/27, delegated to `Microsoft.App/environments`) | needed for internal TCP ingress (Redis, later) |
+| Container Apps environment | `cae-nexvia`, workload profiles, Consumption profile only | default domain `salmonsea-d02a89f1.southeastasia.azurecontainerapps.io` |
+| API | Container App `ca-fs04-api`, external ingress → port 4000, 0.5 vCPU / 1 GiB, min 1 / max 2 replicas | https://ca-fs04-api.salmonsea-d02a89f1.southeastasia.azurecontainerapps.io |
+| Image | `ghcr.io/jinxbuilds/nexvia-fs04-api:<git sha>`, public package | first deployed tag `dd0ce79705c259b8ddbc40819a3f2e97040af81d` |
+| Database | Neon free, AWS **ap-southeast-1**, database `neondb` | pooled URL for the API, direct URL for migrations and the seed |
+| Budget | `budget-nexvia-20`: $20/month (Nov 2026 – May 2027), alerts at 80 % and 100 % actual, 100 % forecast, sent to the subscription Owner role | subscription scope |
+| Source | private GitHub repo `jinxbuilds/nexvia-internship`, branch `main` | — |
+
+**Container App configuration**
+- Secrets: `database-url`, `direct-database-url`, `jwt-secret`.
+- Environment variables: `NODE_ENV=production`, `PORT=4000`, `TRUST_PROXY_HOPS=2`, `DATABASE_URL` (secretref `database-url`, pooled), `DIRECT_DATABASE_URL` (secretref `direct-database-url`), `JWT_SECRET` (secretref `jwt-secret`, newly generated for production).
+- Probes: **startup** HTTP `GET /api/health` (checks the database once per start; 5 s period, up to 30 failures for a Neon cold start); **liveness** TCP 4000 every 30 s; **readiness** TCP 4000 every 10 s. Liveness and readiness deliberately do not touch the database, so Neon free can suspend when idle; an always-on DB probe would use about 180 of the 100 free compute-hours a month.
+- Start-up: `docker-entrypoint.sh` runs `prisma migrate deploy` over `DIRECT_DATABASE_URL`, then starts the API. The first start applied `20261120174918_init`.
+
+**Local-only values** (`FS-04/.env.production.local`, git-ignored): `DATABASE_URL`, `DIRECT_DATABASE_URL`, `JWT_SECRET`, `SEED_USER_PASSWORD`.
+
+**Not deployed (yet)**
+- Redis Container App: **Planned**. The API does not use Redis until the BullMQ workers exist (P1). The environment already has the VNet that internal TCP ingress requires.
+- CI/CD deployment from GitHub Actions: **Planned**. A service principal scoped to `rg-nexvia` (Contributor) can be created on this subscription; the test principal was deleted again.
+
+**Operational notes**
+- Vercel Hobby only builds commits whose author is the Vercel account's GitHub user. Earlier commits are linked to another GitHub account (the global git email), so this repository now sets a repo-local `user.email` (the jinxbuilds GitHub noreply address). History was not rewritten.
+- `az` from Git Bash: set `MSYS_NO_PATHCONV=1`, otherwise resource IDs such as `/subscriptions/...` are rewritten into Windows paths.
+- Seeding production from a developer machine: run with `NODE_ENV=development`, the direct URL and `DB_TRANSACTION_TIMEOUT_MS=30000` (about 68 ms per round trip to Singapore).
+
+**Production verification:** Planned. This runs after the first successful Vercel deploy and its results are recorded here.
 
 ## Log
 
