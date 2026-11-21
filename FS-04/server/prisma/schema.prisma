@@ -1,0 +1,270 @@
+// FS-04 data model.
+//
+// Tenant isolation: shared schema. Every tenant-owned table carries `workspaceId`
+// and a composite unique (workspaceId, id). References between tenant-owned rows
+// use compound foreign keys (workspaceId, xId) -> (workspaceId, id), so the
+// database rejects any row that points into another workspace.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+enum StatusCategory {
+  TODO
+  IN_PROGRESS
+  DONE
+}
+
+enum BoardKind {
+  KANBAN
+  SCRUM
+}
+
+enum IssueType {
+  STORY
+  TASK
+  BUG
+  EPIC
+}
+
+enum IssuePriority {
+  LOWEST
+  LOW
+  MEDIUM
+  HIGH
+  HIGHEST
+}
+
+enum SprintState {
+  PLANNED
+  ACTIVE
+  COMPLETED
+}
+
+model User {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  email        String   @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  memberships    Membership[]
+  reportedIssues Issue[]      @relation("IssueReporter")
+  auditLogs      AuditLog[]
+}
+
+model Workspace {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships         Membership[]
+  projects            Project[]
+  workflows           Workflow[]
+  workflowStatuses    WorkflowStatus[]
+  workflowTransitions WorkflowTransition[]
+  boards              Board[]
+  issues              Issue[]
+  sprints             Sprint[]
+  auditLogs           AuditLog[]
+}
+
+model Membership {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  userId      String   @db.Uuid
+  role        Role
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignedIssues Issue[]   @relation("IssueAssignee")
+
+  @@unique([workspaceId, userId])
+  @@unique([workspaceId, id])
+  @@index([userId])
+}
+
+model Project {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  workspaceId  String   @db.Uuid
+  key          String
+  name         String
+  description  String?
+  issueCounter Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workflow  Workflow?
+  boards    Board[]
+  issues    Issue[]
+  sprints   Sprint[]
+
+  @@unique([workspaceId, id])
+  @@unique([workspaceId, key])
+}
+
+model Workflow {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  projectId   String   @db.Uuid
+  name        String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace   Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project     Project              @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+  statuses    WorkflowStatus[]
+  transitions WorkflowTransition[]
+
+  @@unique([workspaceId, id])
+  @@unique([workspaceId, projectId])
+}
+
+model WorkflowStatus {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  workspaceId String         @db.Uuid
+  workflowId  String         @db.Uuid
+  name        String
+  category    StatusCategory
+  position    Int
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  workspace       Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workflow        Workflow             @relation(fields: [workspaceId, workflowId], references: [workspaceId, id], onDelete: Cascade)
+  transitionsFrom WorkflowTransition[] @relation("TransitionFrom")
+  transitionsTo   WorkflowTransition[] @relation("TransitionTo")
+  issues          Issue[]
+
+  @@unique([workspaceId, id])
+  @@unique([workflowId, name])
+}
+
+model WorkflowTransition {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  workspaceId  String   @db.Uuid
+  workflowId   String   @db.Uuid
+  fromStatusId String   @db.Uuid
+  toStatusId   String   @db.Uuid
+  createdAt    DateTime @default(now())
+
+  workspace  Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workflow   Workflow       @relation(fields: [workspaceId, workflowId], references: [workspaceId, id], onDelete: Cascade)
+  fromStatus WorkflowStatus @relation("TransitionFrom", fields: [workspaceId, fromStatusId], references: [workspaceId, id], onDelete: Cascade)
+  toStatus   WorkflowStatus @relation("TransitionTo", fields: [workspaceId, toStatusId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@unique([workspaceId, id])
+  @@unique([workflowId, fromStatusId, toStatusId])
+}
+
+model Board {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  workspaceId String    @db.Uuid
+  projectId   String    @db.Uuid
+  name        String
+  kind        BoardKind @default(KANBAN)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project   Project   @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@unique([workspaceId, id])
+  @@index([workspaceId, projectId])
+}
+
+model Sprint {
+  id          String      @id @default(uuid(7)) @db.Uuid
+  workspaceId String      @db.Uuid
+  projectId   String      @db.Uuid
+  name        String
+  goal        String?
+  state       SprintState @default(PLANNED)
+  startDate   DateTime?
+  endDate     DateTime?
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project   Project   @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+  issues    Issue[]
+
+  @@unique([workspaceId, id])
+  @@index([workspaceId, projectId, state])
+}
+
+model Issue {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  workspaceId String        @db.Uuid
+  projectId   String        @db.Uuid
+  number      Int
+  key         String
+  title       String
+  description String?
+  type        IssueType     @default(TASK)
+  priority    IssuePriority @default(MEDIUM)
+  storyPoints Int?
+  statusId    String        @db.Uuid
+  // Fractional index (byte-ordered; the column uses COLLATE "C", see migration).
+  rank        String
+  sprintId    String?       @db.Uuid
+  assigneeId  String?       @db.Uuid
+  reporterId  String        @db.Uuid
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  workspace Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project   Project        @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+  status    WorkflowStatus @relation(fields: [workspaceId, statusId], references: [workspaceId, id], onDelete: NoAction)
+  sprint    Sprint?        @relation(fields: [workspaceId, sprintId], references: [workspaceId, id], onDelete: NoAction)
+  // The assignee must be a member of the same workspace: FK to Membership(workspaceId, userId).
+  assignee  Membership?    @relation("IssueAssignee", fields: [workspaceId, assigneeId], references: [workspaceId, userId], onDelete: NoAction)
+  reporter  User           @relation("IssueReporter", fields: [reporterId], references: [id], onDelete: NoAction)
+
+  @@unique([workspaceId, id])
+  @@unique([workspaceId, key])
+  @@unique([projectId, number])
+  @@index([workspaceId, projectId, statusId, rank])
+  @@index([workspaceId, sprintId])
+  @@index([workspaceId, assigneeId])
+}
+
+model AuditLog {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  actorId     String   @db.Uuid
+  entityType  String
+  entityId    String   @db.Uuid
+  action      String
+  before      Json?
+  after       Json?
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  actor     User      @relation(fields: [actorId], references: [id], onDelete: NoAction)
+
+  @@unique([workspaceId, id])
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, entityType, entityId])
+}
