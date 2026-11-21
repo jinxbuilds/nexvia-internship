@@ -52,7 +52,9 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 | Webhooks (HMAC-SHA256, retries with backoff, delivery log) — BullMQ | Planned |
 | Background jobs: notifications, sprint reports — BullMQ | Planned |
 | Stripe Billing in test mode + plan limits (Free: 2 projects, 5 members) | Planned |
-| Dockerfiles + GitHub Actions (test + deploy) | Planned |
+| Production API image (multi-stage, non-root, healthcheck, `prisma migrate deploy` on start) + `docker-compose.prod.yml` | Completed and tested |
+| Client production config: `VITE_API_BASE_URL`, `vercel.json` (`/api/*` rewrite + SPA fallback) | Partially implemented (backend host in `vercel.json` is a placeholder until the API is deployed) |
+| GitHub Actions (test + deploy) | Planned |
 | FS-04 README (setup, architecture, deviations), OpenAPI, diagrams | Planned |
 
 ### P2 — extras if time remains
@@ -89,13 +91,37 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 
 - **Rank ties:** two clients inserting between the same two cards at the same moment can produce equal ranks. Lists tie-break on `id`, and the next reorder fixes it. Rebalancing is not implemented.
 - **pg deprecation warning in tests:** pg 8.23 warns "Calling client.query() when the client is already executing a query". The stack trace shows it comes from inside `@prisma/adapter-pg` (parallel relation loads inside an interactive transaction), not from our code. It is harmless with pg 8. Re-check when upgrading Prisma or pg.
-- **`npm audit`:** reports 3 high-severity findings, all one chain: `prisma` CLI → `@prisma/config` → `effect` (ReDoS in `Schema.TemplateLiteral`). It is a dev dependency used only by the CLI, not in the server runtime. The suggested `audit fix --force` would downgrade to Prisma 6, which conflicts with the pinned Prisma 7, so it was not applied. Re-check on the next Prisma 7 patch release.
+- **`npm audit`:** reports 3 high-severity findings, all one chain: `prisma` CLI → `@prisma/config` → `effect` (ReDoS in `Schema.TemplateLiteral`). Since the production image runs `prisma migrate deploy` on start, `prisma` is now a production dependency, so this package ships in the runtime image (`npm audit --omit=dev` reports it). The API process never loads it; only the migrate step does, and only on our own config and schema, with no user input. The suggested `audit fix --force` would downgrade to Prisma 6, which conflicts with the pinned Prisma 7, so it was not applied. Re-check on the next Prisma 7 patch release.
+- **Runtime image size (790 MB):** about 250 MB is the Prisma CLI and what it pulls in (Studio, `@prisma/dev` with pglite, a TypeScript binary). That is the cost of migrating on start. If it matters, migrations can move to a separate one-off job image and the API image drops the CLI.
+- **`vercel.json` backend host is a placeholder** (`REPLACE-WITH-FS04-API-HOST...`). A static `vercel.json` cannot read environment variables in rewrites. `vercel.ts` was considered and not used: its docs do not mark it generally available, its helpers need the extra `@vercel/config` package, and environment variables in rewrite destinations are not documented. Replace the host after the API is deployed.
 - **Interactive transactions:** the default Prisma timeout (5 s) applies. This is fine for current workloads.
 - **CSRF:** for now, protection relies on the `SameSite=Lax` cookie plus JSON-only endpoints. A CSRF token is not implemented.
 - **Backlog page size:** the backlog loads a project's issues in one request, capped at 200 (the API's maximum). Beyond that it shows a "showing the first N of M" notice; pagination is not implemented.
 - **Board moves while another move is pending:** each drag sends its own request. A second drag before the first finishes works, but if the first is rejected the rollback restores the board as it was before the first drag, then the board is refetched from the server.
 - **Client bundle size:** the production build is one chunk of just over 500 kB (Vite warns). Route-level code splitting is not done yet.
 - **`.claude/launch.json`** (repo root) holds the local dev-server launch config used for the manual check. It is local tooling and is not part of the project commits.
+
+## Performance numbers
+
+Measured locally on 2026-11-21: Docker Desktop 29.9.3 on Windows 11, 16 CPUs, 8 GB for Docker.
+
+**API image** (`fs04-api:local`, `node:26-alpine`, production dependencies only)
+
+| Measure | Value |
+|---|---|
+| Image size (`docker image inspect`) | 790 MB (790,103,850 bytes) |
+| Compressed export (`docker save \| gzip -1`), a proxy for registry pull size | 178 MB |
+| Build-stage image used only by the seed service | 1.2 GB |
+
+**Container cold start.** Measured from `docker compose up -d api` (container removed, Postgres already healthy) until `GET /api/health` on the host returns 200. This includes container creation, `prisma migrate deploy`, Node start and the first database query.
+
+| Case | Runs | Result |
+|---|---|---|
+| Fresh database (applies the initial migration) | 1 | 2.33 s |
+| Existing database (no pending migrations) | 5 | median 2.23 s (2.12–2.26 s) |
+| `prisma migrate deploy` alone, no pending migrations | 3 | median 1.49 s |
+
+About two thirds of the cold start is the migrate step. These are local numbers; Azure Container Apps adds image pull and scheduling time on a scale-from-zero start.
 
 ---
 
@@ -173,3 +199,17 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 **Next**
 - P1 backend: custom workflows, comments, attachments, invitations, BullMQ jobs, Stripe.
 - FS-04 README with setup, architecture and deviations.
+
+### 2026-11-21 — Production containers
+
+- `server/Dockerfile`: build stage (`npm ci`, `prisma generate`, `tsc`), then a runtime stage with production dependencies only, running as the image's non-root `node` user, plus a `HEALTHCHECK` on `/api/health` and a `.dockerignore`. `docker-entrypoint.sh` runs `prisma migrate deploy`, then `exec`s the API. `prisma` moved from devDependencies to dependencies for this.
+- **Clean `npm ci` in Docker (npm 11 install scripts):**
+  - The first clean `npm ci` failed: the project's `postinstall` (`prisma generate`) loads `prisma.config.ts`, and `env("DATABASE_URL")` throws when the variable is unset. Fixed by reading `process.env.DATABASE_URL`; `generate` does not need a database.
+  - Of the four dependency scripts npm 11 skips, only `@prisma/engines` is needed: it downloads the schema engine. Without it, `migrate deploy` tries to download the engine at start and fails as the non-root user.
+  - It is approved in `package.json` `allowScripts`, pinned to 7.10.1. `argon2` (prebuild check only; the musl prebuild loads and hashes), `esbuild` (dev-only binary check) and `prisma` (preinstall version check) are recorded as denied. `npm install-scripts ls` reports nothing unreviewed.
+  - The runtime stage installs with `--ignore-scripts`, then runs `npm rebuild @prisma/engines`.
+- `docker-compose.prod.yml`: Postgres, Redis and the API built from the Dockerfile, with its own project name, volumes and port 4010. The `seed` service (profile `seed`) runs from the build stage. It sets `NODE_ENV=development`, because `seed.ts` refuses to run in production.
+- Checked against the running stack: the container reports healthy, migrations are applied on first start, and the seed runs. As the seeded OWNER: login (cookie `HttpOnly` + `Secure`), me, workspaces, projects, workflow, boards, board, create issue (201), illegal move (409 `ILLEGAL_TRANSITION`), allowed move (200, audit entry `issue.transitioned`), sprints, members, audit log, delete issue (204). As a user of another workspace: this workspace's project ID (404) and this workspace's routes (404).
+- Client: the API origin comes from `VITE_API_BASE_URL` (empty = same origin), with `.env.example` and `vercel.json` (`/api/*` rewrite with a placeholder host, SPA fallback). The production build was served by a local stand-in for the Vercel rewrite in front of the container: the deep link loads, `/api/auth/session` goes through the proxy, and the app redirects to login.
+- Tests: server 52 and client 17 passing; typecheck and build clean.
+- Image sizes and cold-start times recorded under "Performance numbers".

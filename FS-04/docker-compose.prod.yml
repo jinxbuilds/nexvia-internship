@@ -1,0 +1,84 @@
+# Production-like stack built from the Dockerfile, for local checks before deploying.
+# Secrets come from FS-04/.env (git-ignored), the same file the dev stack uses.
+#
+#   docker compose -f docker-compose.prod.yml up -d --build
+#   docker compose -f docker-compose.prod.yml --profile seed run --rm seed   # optional demo data
+#   docker compose -f docker-compose.prod.yml down        # add -v to drop the data volumes
+#
+# Separate project name, volumes and host port from the dev stack, so both can run at once.
+name: fs04-prod
+
+x-api-env: &api-env
+  NODE_ENV: production
+  DATABASE_URL: postgresql://${POSTGRES_USER:-fs04}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in FS-04/.env}@postgres:5432/fs04_prod
+  REDIS_URL: redis://redis:6379
+  JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in FS-04/.env}
+  JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fs04}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in FS-04/.env}
+      POSTGRES_DB: fs04_prod
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d fs04_prod"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Not used by the API yet; the BullMQ workers (notifications, webhooks, reports) arrive in P1.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: ./server
+      target: runtime
+    image: fs04-api:local
+    restart: unless-stopped
+    environment:
+      <<: *api-env
+      PORT: 4000
+    ports:
+      - "${API_PROD_PORT:-4010}:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # One-off demo data for this local stack. Runs from the build stage, which still has
+  # tsx and faker. seed.ts refuses NODE_ENV=production (a guard for real deployments),
+  # so only this service runs as development; the API above stays in production mode.
+  seed:
+    profiles: ["seed"]
+    build:
+      context: ./server
+      target: build
+    image: fs04-api:build
+    environment:
+      <<: *api-env
+      NODE_ENV: development
+      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:?set SEED_USER_PASSWORD in FS-04/.env}
+    command: ["npm", "run", "db:seed"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  redisdata:
