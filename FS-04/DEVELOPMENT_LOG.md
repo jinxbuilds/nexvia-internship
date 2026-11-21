@@ -213,3 +213,10 @@ About two thirds of the cold start is the migrate step. These are local numbers;
 - Client: the API origin comes from `VITE_API_BASE_URL` (empty = same origin), with `.env.example` and `vercel.json` (`/api/*` rewrite with a placeholder host, SPA fallback). The production build was served by a local stand-in for the Vercel rewrite in front of the container: the deep link loads, `/api/auth/session` goes through the proxy, and the app redirects to login.
 - Tests: server 52 and client 17 passing; typecheck and build clean.
 - Image sizes and cold-start times recorded under "Performance numbers".
+
+### 2026-11-21 — Deployment prep: proxy hops and migration URL
+
+- **Trust proxy:** production traffic passes two proxies, the Vercel edge (`/api/*` rewrite) and then the Azure Container Apps ingress. With `trust proxy` = 1, `req.ip` was the Vercel edge address, so every browser behind the same edge node shared one auth rate-limit budget. The hop count is now `TRUST_PROXY_HOPS` (default 1; set to 2 in Azure). `req.secure` was already correct, because the ingress sets `X-Forwarded-Proto: https`. Limitation: a client calling the raw `*.azurecontainerapps.io` host directly can spoof one `X-Forwarded-For` hop. This is accepted, because Vercel has no fixed egress IPs to allow-list on the free plan.
+- **Migrations through Neon:** `docker-entrypoint.sh` now runs `prisma migrate deploy` with `DIRECT_DATABASE_URL` when it is set (Neon's pooled URL does not support migrate's advisory locks), and falls back to `DATABASE_URL`.
+- Tests: two new auth tests (per-client limit behind two hops; shared budget with one hop). Server 54 passing, typecheck clean. Prod image rebuilt; the local prod stack starts healthy and the fallback path applied migrations ("No pending migrations").
+- Status: **Completed and tested**.

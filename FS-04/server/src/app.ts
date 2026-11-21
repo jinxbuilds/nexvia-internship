@@ -2,6 +2,7 @@ import cookieParser from "cookie-parser";
 import express, { Router } from "express";
 import helmet from "helmet";
 import { pinoHttp } from "pino-http";
+import { env } from "./config/env.js";
 import { logger } from "./lib/logger.js";
 import { prisma } from "./lib/prisma.js";
 import { buildRouter, type WorkspaceRoute } from "./lib/routes.js";
@@ -30,13 +31,15 @@ export const WORKSPACE_ROUTES: readonly WorkspaceRoute[] = [
 
 export interface AppOptions {
   authRateLimit?: AuthRateLimit;
+  trustProxyHops?: number;
 }
 
 export function createApp(options: AppOptions = {}) {
   const app = express();
   app.disable("x-powered-by");
-  // Behind exactly one proxy in production (Vercel rewrite / container ingress).
-  app.set("trust proxy", 1);
+  // Number of proxies to trust for X-Forwarded-For / -Proto, so req.ip is the real client
+  // (rate limiting) and req.secure reflects the browser's HTTPS connection.
+  app.set("trust proxy", options.trustProxyHops ?? env.TRUST_PROXY_HOPS);
 
   app.use(helmet());
   app.use(express.json({ limit: "100kb" }));

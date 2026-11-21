@@ -115,4 +115,31 @@ describe("auth", () => {
     expect(blocked.status).toBe(429);
     expect(blocked.body.error.code).toBe("RATE_LIMITED");
   });
+
+  it("rate-limits per client behind two proxies (Vercel edge + container ingress)", async () => {
+    const behindTwo = createApp({ trustProxyHops: 2, authRateLimit: { windowMs: 60_000, limit: 2 } });
+    // The ingress appends the Vercel edge address after the client address Vercel forwarded.
+    const attempt = (client: string) =>
+      request(behindTwo)
+        .post("/api/auth/login")
+        .set("X-Forwarded-For", `${client}, 203.0.113.50`)
+        .send({ email: "x@example.test", password: "whatever" });
+
+    for (let i = 0; i < 2; i++) expect((await attempt("198.51.100.1")).status).toBe(401);
+    expect((await attempt("198.51.100.1")).status).toBe(429);
+    // A different browser behind the same edge node keeps its own budget.
+    expect((await attempt("198.51.100.2")).status).toBe(401);
+  });
+
+  it("with only one trusted hop, clients behind the same edge node share a budget", async () => {
+    const behindOne = createApp({ trustProxyHops: 1, authRateLimit: { windowMs: 60_000, limit: 2 } });
+    const attempt = (client: string) =>
+      request(behindOne)
+        .post("/api/auth/login")
+        .set("X-Forwarded-For", `${client}, 203.0.113.50`)
+        .send({ email: "x@example.test", password: "whatever" });
+
+    for (let i = 0; i < 2; i++) expect((await attempt("198.51.100.1")).status).toBe(401);
+    expect((await attempt("198.51.100.2")).status).toBe(429);
+  });
 });
