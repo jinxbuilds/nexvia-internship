@@ -220,3 +220,11 @@ About two thirds of the cold start is the migrate step. These are local numbers;
 - **Migrations through Neon:** `docker-entrypoint.sh` now runs `prisma migrate deploy` with `DIRECT_DATABASE_URL` when it is set (Neon's pooled URL does not support migrate's advisory locks), and falls back to `DATABASE_URL`.
 - Tests: two new auth tests (per-client limit behind two hops; shared budget with one hop). Server 54 passing, typecheck clean. Prod image rebuilt; the local prod stack starts healthy and the fallback path applied migrations ("No pending migrations").
 - Status: **Completed and tested**.
+
+### 2026-11-21 — Production seed and transaction timeout
+
+- **Seeding Neon from a developer machine:** the first run failed with `P2028`. An interactive transaction (issue transition plus audit entry) took 5.46 s against Prisma's 5 s default, because each round trip from the machine to Neon (Singapore) takes about 68 ms. The run had stopped part-way (2 workspaces, 9 users, 109 of 120 issues); the seed removes its own demo data first, so a rerun was safe.
+- **Fix:** an optional `DB_TRANSACTION_TIMEOUT_MS` (default 5000, the same as Prisma's default) is passed as `transactionOptions.timeout` to the Prisma client. The production API leaves it unset; the Container App and Neon are both in Singapore (about 1–2 ms apart). It was set to 30000 for the one-off seed only.
+- The seed was rerun against the direct URL with `NODE_ENV=development` (seed.ts refuses production): 2 workspaces, 9 demo users (`@demo.test`), 120 issues. The demo password is kept as `SEED_USER_PASSWORD` in the git-ignored `FS-04/.env.production.local`.
+- Tests: server 54 passing; typecheck clean.
+- Status: **Completed and tested**.
