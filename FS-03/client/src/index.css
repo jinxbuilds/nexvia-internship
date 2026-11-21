@@ -1,0 +1,17 @@
+@import "tailwindcss";
+
+/* Rendered Markdown in text lessons. */
+.lesson-markdown h1 { @apply mt-6 mb-3 text-2xl font-semibold; }
+.lesson-markdown h2 { @apply mt-6 mb-3 text-xl font-semibold; }
+.lesson-markdown h3 { @apply mt-4 mb-2 text-lg font-semibold; }
+.lesson-markdown p { @apply my-3 leading-7; }
+.lesson-markdown ul { @apply my-3 list-disc pl-6; }
+.lesson-markdown ol { @apply my-3 list-decimal pl-6; }
+.lesson-markdown li { @apply my-1; }
+.lesson-markdown a { @apply text-indigo-700 underline; }
+.lesson-markdown code { @apply rounded bg-slate-100 px-1 py-0.5 font-mono text-sm; }
+.lesson-markdown pre { @apply my-4 overflow-x-auto rounded-md bg-slate-900 p-4 text-slate-100; }
+.lesson-markdown pre code { @apply bg-transparent p-0 text-slate-100; }
+.lesson-markdown blockquote { @apply my-4 border-l-4 border-slate-300 pl-4 text-slate-600; }
+.lesson-markdown table { @apply my-4 border-collapse; }
+.lesson-markdown th, .lesson-markdown td { @apply border border-slate-300 px-3 py-1; }
