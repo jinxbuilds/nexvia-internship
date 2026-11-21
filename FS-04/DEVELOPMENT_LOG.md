@@ -131,7 +131,7 @@ Production stack, set up 2026-11-21. Secret **values** live only in the git-igno
 
 | Layer | Resource | Where / value |
 |---|---|---|
-| Frontend | Vercel project `nexvia-internship` (Hobby), root directory `FS-04/client`, Vite preset | https://nexvia-internship.vercel.app |
+| Frontend | Vercel project `nexvia-fs04-jinx` (Hobby), root directory `FS-04/client`, Vite preset | https://nexvia-fs04-jinx.vercel.app (replaced the first project, `nexvia-internship`, whose domain was removed on 2026-11-21) |
 | API proxy | `FS-04/client/vercel.json` rewrites `/api/*` to the API host, so the session cookie stays first-party | — |
 | Azure subscription | Azure for Students | region **southeastasia** |
 | Resource group | `rg-nexvia` | plus the platform-managed `ME_cae-nexvia_rg-nexvia_southeastasia` (do not edit) |
@@ -161,7 +161,7 @@ Production stack, set up 2026-11-21. Secret **values** live only in the git-igno
 - `az` from Git Bash: set `MSYS_NO_PATHCONV=1`, otherwise resource IDs such as `/subscriptions/...` are rewritten into Windows paths.
 - Seeding production from a developer machine: run with `NODE_ENV=development`, the direct URL and `DB_TRANSACTION_TIMEOUT_MS=30000` (about 68 ms per round trip to Singapore).
 
-**Production verification (2026-11-21), Completed and tested.** The first Vercel build (commit `a709184`) succeeded. A script then made one request per feature through `https://nexvia-internship.vercel.app/api/...`, using the seeded accounts: **23/23 checks passed.**
+**Production verification (2026-11-21), Completed and tested.** The first Vercel build (commit `a709184`) succeeded. A script then made one request per feature through `https://nexvia-internship.vercel.app/api/...` (the first Vercel project, since removed), using the seeded accounts: **23/23 checks passed.**
 - Auth: login (200), me (200), logout (204, then me 401). Session cookie flags: `Path=/; HttpOnly; Secure; SameSite=Lax`.
 - Rate limiting: `RateLimit-Policy: "20-in-15min"`. The policy's partition key equals the hash of the test machine's own public IPv4, so behind Vercel + the Container Apps ingress the limiter keys on the real client (`TRUST_PROXY_HOPS=2`), not on a Vercel edge address.
 - Workspaces: list (200), create (201), delete (204).
@@ -172,6 +172,10 @@ Production stack, set up 2026-11-21. Secret **values** live only in the git-igno
 - **Cross-tenant, as the globex-demo OWNER with acme-demo IDs: 404 on all four** (acme's slug; acme project ID, acme issue ID and a move of the acme issue, each through their own workspace).
 - The temporary workspace, issue and sprint were deleted afterwards (204 each). An earlier run that stopped part-way (a bug in the check script, not the app) left one workspace and issue; both were removed. Issue keys WEB-41 and WEB-42 were used by those test issues and are not reused.
 - Browser: the deployed SPA redirects to `/login`, `/api/auth/session` returns 200 through the rewrite, no console errors. An interactive sign-in and board drag in the browser was not part of this automated pass.
+- **New Vercel project (2026-11-21):** the frontend moved to `nexvia-fs04-jinx`, and the old `nexvia-internship.vercel.app` domain is gone (404). Checked on the new URL:
+  - the page is the FS-04 client (title "FS-04 Projects"), and a deep link returns the SPA (200);
+  - `/api/health` returns `{"status":"ok"}`, `/api/auth/session` returns 200 and `/api/auth/me` returns 401 JSON;
+  - `/api/workspaces` returns the same 401 as the `ca-fs04-api` host. That route only exists in the FS-04 API, so the rewrite reaches `ca-fs04-api`.
 
 ## Log
 
