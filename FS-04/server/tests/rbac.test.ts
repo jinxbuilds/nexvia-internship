@@ -12,6 +12,42 @@ describe("permission map", () => {
   });
 });
 
+describe("permissions in the workspace response", () => {
+  it("returns exactly the permissions of the caller's role", async () => {
+    const { owner, workspace, base } = await setupWorkspace("Perms", "PRM");
+    const expectedFor = (role: Role) => (Object.keys(PERMISSIONS) as (keyof typeof PERMISSIONS)[]).filter((p) => can(role, p));
+
+    const ownerRes = await owner.agent.get(base);
+    expect(ownerRes.body.role).toBe("OWNER");
+    expect(ownerRes.body.permissions).toEqual(expectedFor("OWNER"));
+
+    for (const role of ["ADMIN", "MEMBER", "VIEWER"] as const) {
+      const user = await registerUser(role);
+      await addMember(owner, workspace.slug, user, role);
+      const res = await user.agent.get(base);
+      expect(res.body.role).toBe(role);
+      expect(res.body.permissions).toEqual(expectedFor(role));
+    }
+  });
+
+  it("gives VIEWER read permissions only and MEMBER issue writes but no deletes", async () => {
+    const { owner, workspace, base } = await setupWorkspace("Perms2", "PRN");
+    const viewer = await registerUser("Viewer");
+    const member = await registerUser("Member");
+    await addMember(owner, workspace.slug, viewer, "VIEWER");
+    await addMember(owner, workspace.slug, member, "MEMBER");
+
+    const v = (await viewer.agent.get(base)).body.permissions as string[];
+    expect(v.every((p) => p.endsWith(":read"))).toBe(true);
+    expect(v).not.toContain("audit:read");
+
+    const m = (await member.agent.get(base)).body.permissions as string[];
+    expect(m).toContain("issue:write");
+    expect(m).not.toContain("issue:delete");
+    expect(m).not.toContain("member:manage");
+  });
+});
+
 /**
  * Exercises one representative endpoint per permission with each role and
  * checks the HTTP outcome (allowed -> 2xx, denied -> 403).

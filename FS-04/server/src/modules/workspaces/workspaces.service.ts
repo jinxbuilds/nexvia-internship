@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { permissionsFor } from "../../auth/permissions.js";
 import { writeAudit } from "../../lib/audit.js";
 import { conflict } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
@@ -52,12 +53,13 @@ export async function create(userId: string, input: CreateWorkspaceInput) {
   });
 }
 
+/** The workspace with the caller's role and the permissions that role grants. */
 export async function get(ctx: TenantContext) {
   const workspace = await prisma.workspace.findUniqueOrThrow({
     where: { id: ctx.workspaceId },
     select: workspaceFields,
   });
-  return { ...workspace, role: ctx.role };
+  return { ...workspace, role: ctx.role, permissions: permissionsFor(ctx.role) };
 }
 
 export async function update(ctx: TenantContext, name: string) {
