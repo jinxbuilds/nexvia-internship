@@ -2,6 +2,7 @@ import cookieParser from "cookie-parser";
 import express from "express";
 import helmet from "helmet";
 import { pinoHttp } from "pino-http";
+import { env } from "./config/env.js";
 import { logger } from "./lib/logger.js";
 import { prisma } from "./lib/prisma.js";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
@@ -13,13 +14,15 @@ import { reviewRouter } from "./modules/review/review.routes.js";
 
 export interface AppOptions {
   authRateLimit?: AuthRateLimit;
+  trustProxyHops?: number;
 }
 
 export function createApp(options: AppOptions = {}) {
   const app = express();
   app.disable("x-powered-by");
-  // Behind exactly one proxy in production (Vercel rewrite / container ingress).
-  app.set("trust proxy", 1);
+  // Number of proxies to trust for X-Forwarded-For / -Proto, so req.ip is the real client
+  // (rate limiting) and req.secure reflects the browser's HTTPS connection.
+  app.set("trust proxy", options.trustProxyHops ?? env.TRUST_PROXY_HOPS);
 
   app.use(helmet());
   // Only application/json bodies are parsed here; video uploads are streamed raw.

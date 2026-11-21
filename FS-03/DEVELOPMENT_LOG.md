@@ -157,3 +157,12 @@ About two thirds of the cold start is the migrate step. These are local numbers;
 - Client: an `apiUrl()` helper applies `VITE_API_BASE_URL` (empty = same origin) to API calls, server-issued upload URLs and video stream URLs, with a new test. Added `.env.example` and `vercel.json` (`/api/*` rewrite with a placeholder host, SPA fallback). The production build was served by a local stand-in for the Vercel rewrite in front of the container: the catalog renders the seeded courses through `/api`.
 - Tests: server 68 and client 33 passing; typecheck and build clean.
 - Image size and cold-start times recorded under "Performance numbers".
+
+### 2026-11-21 — Deployment prep: proxy hops, migration URL, transaction timeout
+
+Ported from the FS-04 deployment fixes.
+- **Trust proxy:** production traffic passes two proxies, the Vercel edge (`/api/*` rewrite) and then the Azure Container Apps ingress. With `trust proxy` = 1, `req.ip` would be the Vercel edge address, so every browser behind the same edge node would share one auth rate-limit budget. The hop count is now `TRUST_PROXY_HOPS` (default 1; set to 2 in Azure). Limitation: a client calling the raw `*.azurecontainerapps.io` host directly can spoof one `X-Forwarded-For` hop. This is accepted, because Vercel has no fixed egress IPs to allow-list on the free plan.
+- **Migrations through Neon:** `docker-entrypoint.sh` runs `prisma migrate deploy` with `DIRECT_DATABASE_URL` when it is set (Neon's pooled URL does not support migrate's advisory locks), and falls back to `DATABASE_URL`.
+- **Transaction timeout:** `DB_TRANSACTION_TIMEOUT_MS` (default 5000, Prisma's default) is passed to the Prisma client. Seeding the Neon database from a developer machine needs more than 5 s per transaction; the API keeps the default.
+- Tests: two new auth tests (per-client limit behind two hops; shared budget with one hop). Server 70 passing, typecheck and build clean.
+- Status: **Completed and tested**.

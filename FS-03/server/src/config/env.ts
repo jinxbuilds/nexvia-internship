@@ -14,6 +14,12 @@ const envSchema = z.object({
   DATABASE_URL: z.url(),
   JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
   JWT_EXPIRES_IN: z.string().default("7d"),
+  // Reverse proxies in front of the API. Production on Vercel + Azure Container Apps is 2
+  // (Vercel edge, then the Container Apps ingress); a single ingress or local compose is 1.
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(1),
+  // Interactive transaction timeout. Prisma's default (5 s) suits the API next to its database;
+  // a remote one-off run such as seeding over a high-latency link may need more.
+  DB_TRANSACTION_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).optional(),
   UPLOADS_DIR: z
     .string()
