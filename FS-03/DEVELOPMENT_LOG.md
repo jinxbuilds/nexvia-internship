@@ -78,10 +78,10 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 
 ## Known limitations (P0)
 
-- **Local-disk uploads are ephemeral in containers; deployed uploads won't persist until the S3 driver (P1).** In the local prod compose stack they are kept in the `uploads` named volume.
+- **Video files live on the container's disk until the S3 + CloudFront driver (next session); uploads are lost on restart; replicas are capped at 1.** Each replica has its own disk, so `ca-fs03-api` runs with max 1 replica; go back to max 2 once videos move to S3. The production seed therefore ran without `SEED_VIDEO_PATH`: seeded courses have text and quiz lessons only, and no video rows point at missing files. In the local prod compose stack uploads are kept in the `uploads` named volume.
 - **`npm audit`:** 3 high-severity findings, one chain: `prisma` CLI → `@prisma/config` → `effect` (ReDoS in `Schema.TemplateLiteral`). `prisma` is a production dependency because the image runs `prisma migrate deploy` on start, so the package ships in the runtime image. The API process never loads it; only the migrate step does, and only on our own config and schema. `audit fix --force` would downgrade to Prisma 6, so it was not applied. Re-check on the next Prisma 7 patch release.
 - **Runtime image size (974 MB):** about 250 MB is the Prisma CLI and its dependencies (needed for migrate-on-start), and about 180 MB is FFmpeg and its libraries. Migrations could move to a separate job image if size matters.
-- **`vercel.json` backend host is a placeholder** (`REPLACE-WITH-FS03-API-HOST...`). A static `vercel.json` cannot read environment variables in rewrites. `vercel.ts` was not used: its docs do not mark it generally available, its helpers need the extra `@vercel/config` package, and environment variables in rewrite destinations are not documented. Replace the host after the API is deployed.
+- **`vercel.json` hardcodes the backend host** (`ca-fs03-api.salmonsea-d02a89f1...`). A static `vercel.json` cannot read environment variables in rewrites. `vercel.ts` was not used: its docs do not mark it generally available, its helpers need the extra `@vercel/config` package, and environment variables in rewrite destinations are not documented. If the Container App is recreated under another name or environment, update the host (see "Deployment").
 - Video is served as the original uploaded file from the API (no HLS, no CDN). Duration is entered by the instructor (no probing without FFmpeg).
 - Paid courses cannot be enrolled in yet (402).
 - Lesson durations in the seed are made up, so they do not match the 60 s sample clip.
@@ -108,6 +108,62 @@ Measured locally on 2026-11-21: Docker Desktop 29.9.3 on Windows 11, 16 CPUs, 8 
 | `prisma migrate deploy` alone, no pending migrations | 3 | median 1.49 s |
 
 About two thirds of the cold start is the migrate step. These are local numbers; Azure Container Apps adds image pull and scheduling time on a scale-from-zero start.
+
+## Deployment
+
+Production stack, set up 2026-11-21, alongside FS-04 in the same Azure resource group and Container Apps environment. Secret **values** live only in the git-ignored `FS-03/.env.production.local` and in Container App secrets; this section lists names only.
+
+| Layer | Resource | Where / value |
+|---|---|---|
+| Frontend | Vercel project `nexvia-fs03` (Hobby), root directory `FS-03/client`, Vite preset, no environment variables | https://nexvia-fs03.vercel.app |
+| API proxy | `FS-03/client/vercel.json` rewrites `/api/*` to the API host, so the session cookie stays first-party | — |
+| Azure | Azure for Students, resource group `rg-nexvia`, Container Apps environment `cae-nexvia` (shared with FS-04, Consumption profile) | region **southeastasia** |
+| API | Container App `ca-fs03-api`, external ingress → port 4100, 0.5 vCPU / 1 GiB, **min 1 / max 1** replica | https://ca-fs03-api.salmonsea-d02a89f1.southeastasia.azurecontainerapps.io |
+| Image | `ghcr.io/jinxbuilds/nexvia-fs03-api:<git sha>`, public package | first deployed tag `c6f9f6ce0596cf7ba085c6b17d1e112cdcc53699` |
+| Database | Neon free, AWS **ap-southeast-1**, its own Neon endpoint (separate from FS-04), database `neondb` | pooled URL for the API, direct URL for migrations and the seed |
+| Video storage | Local disk in the container, `UPLOADS_DIR=/data/uploads` (ephemeral) | S3 + CloudFront: **Planned** (P1) |
+| Budget | shared `budget-nexvia-20` ($20/month) | subscription scope |
+
+**Container App configuration**
+- Secrets: `database-url`, `direct-database-url`, `jwt-secret`.
+- Environment variables: `NODE_ENV=production`, `PORT=4100`, `TRUST_PROXY_HOPS=2`, `UPLOADS_DIR=/data/uploads`, `DATABASE_URL` (secretref `database-url`, pooled), `DIRECT_DATABASE_URL` (secretref `direct-database-url`), `JWT_SECRET` (secretref `jwt-secret`, newly generated for production). `MAX_VIDEO_BYTES` uses its default (500 MB).
+- Probes, the same as FS-04: **startup** HTTP `GET /api/health` (5 s period, up to 30 failures for a Neon cold start); **liveness** TCP 4100 every 30 s; **readiness** TCP 4100 every 10 s. Liveness and readiness do not touch the database, so Neon free can suspend when idle.
+- Replicas: **max 1**, because video files are on the replica's own disk (see "Known limitations"). Go back to max 2 after the S3 driver.
+- Created with `az containerapp create --yaml`, from a file generated out of `ca-fs04-api`'s exported configuration. The file held secret values and was deleted right after.
+- Start-up: `docker-entrypoint.sh` runs `prisma migrate deploy` over `DIRECT_DATABASE_URL`, then starts the API. The first start applied `20261121042332_init`.
+
+**Local-only values** (`FS-03/.env.production.local`, git-ignored): `DATABASE_URL`, `DIRECT_DATABASE_URL`, `JWT_SECRET`, `SEED_USER_PASSWORD`.
+
+**Seed.** Run once from a developer machine (`npm run db:seed` in `FS-03/server`). Settings for that run only:
+- `NODE_ENV=development` (the seed refuses `production`);
+- `DATABASE_URL` = the direct URL;
+- `DB_TRANSACTION_TIMEOUT_MS=30000`;
+- `SEED_VIDEO_PATH` empty;
+- `UPLOADS_DIR` = an empty scratch folder, so the seed's orphan sweep could not touch local dev uploads.
+
+Result: 11 accounts (1 admin, 2 instructors, 8 students) and 7 courses: 4 published (one paid), 1 draft, 1 pending review, 1 rejected. The seed also created 18 enrollments and no video rows.
+
+**Production verification (2026-11-21), Completed and tested.** A script made the requests through `https://nexvia-fs03.vercel.app/api/...`: **25/25 checks passed.**
+- Catalog: list (200, 4 courses), detail by slug (200), anonymous lesson 401.
+- Auth: register a new student (201, role STUDENT), me (200), logout (then me 401). Cookie flags: `Path=/; HttpOnly; Secure; SameSite=Lax`.
+- Rate limiting: `RateLimit-Policy: "20-in-15min"`. The partition key equals the hash prefix of the test machine's own public IPv4, so the limiter keys on the real client (`TRUST_PROXY_HOPS=2`).
+- Enrollment: free course 201; paid course 402 (P1).
+- Lesson access: enrolled lesson 200; a lesson of a course the student is not enrolled in 403.
+- Quiz: the student view (4 questions) contains no `isCorrect` or other answer field; an attempt is graded server-side (201, score returned, no `isCorrect` in the response).
+- Progress: completing a text lesson moved the course from 0/8 to 1/8 (12 %), and the enrollments list shows the same percent.
+- Admin review queue: student 403; admin 200 with the pending course listed.
+- Video: the seeded instructor created a draft course with a video lesson and uploaded the 10 MB sample (`bbb-60s-720p.mp4`, 10,058,063 bytes) straight to the Container App host (200, 2.4 s). The instructor then streamed it **through the Vercel URL** with `Range: bytes=0-1023`: **206**, `Content-Range: bytes 0-1023/10058063`, `video/mp4` (owners can preview drafts, no review needed). A student requesting the same draft video got 404.
+- **Upload through the Vercel URL:** the same 10 MB `PUT` through the `/api` rewrite **succeeded** (200, 2.4 s, asset `UPLOADED`). No body-size limit was hit at 10 MB; larger files up to `MAX_VIDEO_BYTES` (500 MB) were not tried. The P1 presigned direct-to-S3 upload removes the API, and Vercel, from the upload path anyway.
+- Clean-up: both temporary courses deleted (204), which also removes their video files. The test student `e2e.*@example.test` and its enrollment, quiz attempt and progress remain (there is no account-deletion endpoint).
+- Browser: the deployed SPA renders the catalog. `/api/courses`, `/api/courses/categories` and `/api/auth/session` return 200 through the rewrite, with no console errors. An interactive sign-in and video playback in the browser was not part of this automated pass.
+
+**Not deployed (yet)**
+- Redis and the BullMQ workers (transcoding, certificates): **Planned** (P1).
+- S3 + CloudFront video delivery: **Planned** (P1). Until then, uploaded videos are lost whenever the container restarts or a new revision is deployed.
+
+**Operational notes**
+- `az` from Git Bash: set `MSYS_NO_PATHCONV=1`.
+- A new revision (for example a new image tag) starts with an empty `/data/uploads`.
 
 ---
 
@@ -165,4 +221,11 @@ Ported from the FS-04 deployment fixes.
 - **Migrations through Neon:** `docker-entrypoint.sh` runs `prisma migrate deploy` with `DIRECT_DATABASE_URL` when it is set (Neon's pooled URL does not support migrate's advisory locks), and falls back to `DATABASE_URL`.
 - **Transaction timeout:** `DB_TRANSACTION_TIMEOUT_MS` (default 5000, Prisma's default) is passed to the Prisma client. Seeding the Neon database from a developer machine needs more than 5 s per transaction; the API keeps the default.
 - Tests: two new auth tests (per-client limit behind two hops; shared budget with one hop). Server 70 passing, typecheck and build clean.
+- Status: **Completed and tested**.
+
+### 2026-11-21 — Production deployment
+
+- Built and pushed `ghcr.io/jinxbuilds/nexvia-fs03-api:c6f9f6c…` and smoke-tested it locally first: migrate over `DIRECT_DATABASE_URL`, then health and catalog 200.
+- Created `ca-fs03-api` in `cae-nexvia` (max 1 replica), seeded Neon without video, and pointed `vercel.json` at the API. Vercel project `nexvia-fs03` imported with root `FS-03/client`.
+- Production end-to-end check through Vercel: 25/25 passed. The 10 MB upload through the Vercel rewrite worked. See "Deployment".
 - Status: **Completed and tested**.
