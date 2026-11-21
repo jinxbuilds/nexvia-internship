@@ -32,3 +32,6 @@ Thumbs.db
 
 # FS-03 local video storage (P0 local-disk driver)
 FS-03/server/uploads/
+
+# FS-03 sample video for local checks (not redistributed)
+FS-03/sample-media/
