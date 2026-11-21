@@ -1,0 +1,29 @@
+import cookieParser from "cookie-parser";
+import express from "express";
+import helmet from "helmet";
+import { pinoHttp } from "pino-http";
+import { logger } from "./lib/logger.js";
+import { prisma } from "./lib/prisma.js";
+import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
+
+export function createApp() {
+  const app = express();
+  app.disable("x-powered-by");
+  // Behind exactly one proxy in production (Vercel rewrite / container ingress).
+  app.set("trust proxy", 1);
+
+  app.use(helmet());
+  // Only application/json bodies are parsed here; video uploads are streamed raw.
+  app.use(express.json({ limit: "1mb" }));
+  app.use(cookieParser());
+  app.use(pinoHttp({ logger }));
+
+  app.get("/api/health", async (_req, res) => {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({ status: "ok" });
+  });
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+  return app;
+}
