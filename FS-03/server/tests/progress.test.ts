@@ -31,6 +31,26 @@ describe("progress", () => {
     expect(enrollments.body.data[0]).toMatchObject({ course: { id: course.id }, progress: { percent: 100 } });
   });
 
+  it("points enrollments at the lesson to resume", async () => {
+    const { course, lessons } = await publishedCourse();
+    const student = await registerUser("STUDENT");
+    await enroll(student, course.id);
+    const resume = async () => (await student.agent.get("/api/learn/enrollments")).body.data[0].resumeLessonId;
+
+    // Nothing started: the first lesson.
+    expect(await resume()).toBe(lessons.text);
+
+    // A started but unfinished video wins.
+    await student.agent.put(`/api/lessons/${lessons.video}/progress`).send({ positionSeconds: 30 });
+    expect(await resume()).toBe(lessons.video);
+
+    // Last touched lesson is finished: the first unfinished one in course order.
+    await student.agent.post(`/api/lessons/${lessons.video}/complete`);
+    expect(await resume()).toBe(lessons.text);
+    await student.agent.post(`/api/lessons/${lessons.text}/complete`);
+    expect(await resume()).toBe(lessons.quiz);
+  });
+
   it("saves and returns the video position", async () => {
     const { course, lessons } = await publishedCourse();
     const student = await registerUser("STUDENT");

@@ -16,7 +16,36 @@ export async function myEnrollments(userId: string) {
       course: { select: { id: true, slug: true, title: true, subtitle: true, category: true, level: true, instructor: { select: { id: true, name: true } } } },
     },
   });
-  return Promise.all(enrollments.map(async (e) => ({ ...e, progress: await courseProgress(userId, e.course.id) })));
+  return Promise.all(
+    enrollments.map(async (e) => ({
+      ...e,
+      progress: await courseProgress(userId, e.course.id),
+      resumeLessonId: await resumeLesson(userId, e.course.id),
+    })),
+  );
+}
+
+/**
+ * Where "continue" should take the student: the lesson they touched last if it is
+ * still unfinished, otherwise the first unfinished lesson in course order,
+ * otherwise the first lesson. Null only for a course without lessons.
+ */
+async function resumeLesson(userId: string, courseId: string): Promise<string | null> {
+  const [lessons, lastTouched] = await Promise.all([
+    prisma.lesson.findMany({
+      where: { section: { courseId } },
+      orderBy: [{ section: { position: "asc" } }, { position: "asc" }],
+      select: { id: true, progress: { where: { userId }, select: { completedAt: true } } },
+    }),
+    prisma.lessonProgress.findFirst({
+      where: { userId, lesson: { section: { courseId } } },
+      orderBy: { updatedAt: "desc" },
+      select: { lessonId: true, completedAt: true },
+    }),
+  ]);
+  if (lastTouched && !lastTouched.completedAt) return lastTouched.lessonId;
+  const firstUnfinished = lessons.find((l) => !l.progress[0]?.completedAt);
+  return (firstUnfinished ?? lessons[0])?.id ?? null;
 }
 
 /** The course player: outline plus the viewer's per-lesson progress. */
