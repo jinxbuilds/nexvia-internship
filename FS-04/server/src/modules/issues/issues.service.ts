@@ -3,7 +3,9 @@ import { diff, writeAudit } from "../../lib/audit.js";
 import { badRequest, conflict, notFound } from "../../lib/errors.js";
 import { rankBetween } from "../../lib/rank.js";
 import type { TenantTx } from "../../lib/tenant-prisma.js";
+import { deleteStoredFiles } from "../../storage/index.js";
 import type { TenantContext } from "../../types/express.js";
+import { storageKeys } from "../attachments/attachments.service.js";
 import { findProject } from "../projects/projects.service.js";
 import { assertTransitionAllowed, findProjectStatus, firstStatus } from "../workflows/workflows.service.js";
 import type { CreateIssueInput, ListIssuesQuery, MoveIssueInput, UpdateIssueInput } from "./issues.schemas.js";
@@ -181,9 +183,11 @@ export async function update(ctx: TenantContext, issueId: string, input: UpdateI
   });
 }
 
+/** Deletes the issue (comments and attachment rows cascade), then its attachment objects. */
 export async function remove(ctx: TenantContext, issueId: string) {
-  await ctx.db.$transaction(async (tx) => {
+  const keys = await ctx.db.$transaction(async (tx) => {
     const issue = await findIssue(tx, issueId);
+    const attachmentKeys = await storageKeys(tx, { issueId });
     await tx.issue.delete({ where: { id: issueId } });
     await writeAudit(tx, ctx, {
       entityType: "issue",
@@ -191,7 +195,9 @@ export async function remove(ctx: TenantContext, issueId: string) {
       action: "issue.deleted",
       before: { key: issue.key, title: issue.title },
     });
+    return attachmentKeys;
   });
+  await deleteStoredFiles(keys);
 }
 
 /** A neighbour card used for positioning; must be another issue in the target column. */

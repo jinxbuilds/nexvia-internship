@@ -34,6 +34,11 @@ export const PERMISSIONS = {
   // Delete other people's comments (everyone may delete their own).
   "comment:moderate": ADMINS,
 
+  "attachment:read": ALL,
+  "attachment:write": CONTRIBUTORS,
+  // Delete other people's attachments (uploaders may delete their own).
+  "attachment:moderate": ADMINS,
+
   "audit:read": ADMINS,
 } as const satisfies Record<string, readonly Role[]>;
 

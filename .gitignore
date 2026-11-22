@@ -30,8 +30,9 @@ Thumbs.db
 # Local Claude Code tooling (e.g. dev-server launch config)
 .claude/
 
-# FS-03 local video storage (P0 local-disk driver)
+# Local-disk storage drivers (FS-03 videos, FS-04 attachments)
 FS-03/server/uploads/
+FS-04/server/uploads/
 
 # FS-03 sample video for local checks (not redistributed)
 FS-03/sample-media/

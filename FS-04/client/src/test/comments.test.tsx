@@ -51,6 +51,7 @@ function setup(role: Role, pages: { data: IssueComment[]; nextCursor: string | n
     http.get(`${API}/issues/${ISSUE_ID}`, () => HttpResponse.json(issueDetail())),
     http.get(`${API}/members`, () => HttpResponse.json({ data: [] })),
     http.get(`${API}/projects/${PROJECT.id}/sprints`, () => HttpResponse.json({ data: [] })),
+    http.get(`${API}/issues/${ISSUE_ID}/attachments`, () => HttpResponse.json({ data: [] })),
     http.get(`${API}/issues/${ISSUE_ID}/comments`, ({ request }) => {
       const url = new URL(request.url);
       requests.push({ method: "GET", url, body: null });

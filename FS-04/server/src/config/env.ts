@@ -19,6 +19,21 @@ const envSchema = z.object({
   // a remote one-off run such as seeding over a high-latency link may need more.
   DB_TRANSACTION_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).optional(),
+
+  // Attachment storage: "local" (files under UPLOADS_DIR, for development and tests) or "s3".
+  STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
+  UPLOADS_DIR: z.string().default(path.resolve(import.meta.dirname, "../../uploads")),
+  S3_BUCKET: z.string().optional(),
+  S3_REGION: z.string().optional(),
+  AWS_ACCESS_KEY_ID: z.string().optional(),
+  AWS_SECRET_ACCESS_KEY: z.string().optional(),
+  S3_UPLOAD_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(300),
+  S3_DOWNLOAD_URL_TTL_SECONDS: z.coerce.number().int().min(10).max(3600).default(60),
+}).superRefine((value, ctx) => {
+  if (value.STORAGE_DRIVER !== "s3") return;
+  for (const key of ["S3_BUCKET", "S3_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"] as const) {
+    if (!value[key]) ctx.addIssue({ code: "custom", path: [key], message: `${key} is required when STORAGE_DRIVER=s3` });
+  }
 });
 
 const parsed = envSchema.safeParse(process.env);

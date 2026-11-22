@@ -7,6 +7,7 @@ import { errorMessage } from "../api/client";
 import { issueApi, keys, sprintApi, workspaceApi } from "../api/endpoints";
 import type { IssueDetail } from "../api/types";
 import { useWorkspace } from "../workspace/WorkspaceContext";
+import { IssueAttachments } from "./IssueAttachments";
 import { IssueComments } from "./IssueComments";
 import { ISSUE_TYPES, PRIORITIES, titleCase } from "./issueMeta";
 import { Banner, Button, ErrorState, Field, formatDate, inputClass, Modal, Spinner } from "./ui";
@@ -254,6 +255,7 @@ export function IssueDialog({ projectId, issueId, defaultSprintId = null, onClos
           </div>
         </div>
       </form>
+      {editing && issueId && <IssueAttachments issueId={issueId} />}
       {editing && issueId && <IssueComments issueId={issueId} />}
     </Modal>
   );

@@ -2,7 +2,7 @@ import { Router, type RequestHandler } from "express";
 import type { Permission } from "../auth/permissions.js";
 import { requirePermission } from "../middleware/workspace-context.js";
 
-export type HttpMethod = "get" | "post" | "patch" | "delete";
+export type HttpMethod = "get" | "post" | "put" | "patch" | "delete";
 
 /**
  * A workspace-scoped route. Paths are relative to `/api/w/:workspaceSlug`.

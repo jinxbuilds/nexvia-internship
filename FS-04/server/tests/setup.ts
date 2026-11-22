@@ -4,6 +4,7 @@ import { prisma } from "../src/lib/prisma.js";
 const TABLES = [
   "AuditLog",
   "Comment",
+  "Attachment",
   "Issue",
   "Sprint",
   "Board",

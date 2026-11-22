@@ -1,7 +1,9 @@
 import { diff, writeAudit } from "../../lib/audit.js";
 import { conflict, notFound } from "../../lib/errors.js";
 import type { TenantTx } from "../../lib/tenant-prisma.js";
+import { deleteStoredFiles } from "../../storage/index.js";
 import type { TenantContext } from "../../types/express.js";
+import { storageKeys } from "../attachments/attachments.service.js";
 import { createDefaultWorkflow } from "../workflows/workflows.service.js";
 import type { CreateProjectInput, UpdateProjectInput } from "./projects.schemas.js";
 
@@ -72,10 +74,14 @@ export async function update(ctx: TenantContext, projectId: string, input: Updat
   });
 }
 
-/** Deletes the project; boards, workflow, sprints and issues cascade with it. */
+/**
+ * Deletes the project; boards, workflow, sprints, issues, comments and attachment rows
+ * cascade with it. Attachment objects are removed from storage after the commit.
+ */
 export async function remove(ctx: TenantContext, projectId: string) {
-  await ctx.db.$transaction(async (tx) => {
+  const keys = await ctx.db.$transaction(async (tx) => {
     const project = await findProject(tx, projectId);
+    const attachmentKeys = await storageKeys(tx, { issue: { projectId } });
     await tx.project.delete({ where: { id: projectId } });
     await writeAudit(tx, ctx, {
       entityType: "project",
@@ -83,5 +89,7 @@ export async function remove(ctx: TenantContext, projectId: string) {
       action: "project.deleted",
       before: { key: project.key, name: project.name },
     });
+    return attachmentKeys;
   });
+  await deleteStoredFiles(keys);
 }

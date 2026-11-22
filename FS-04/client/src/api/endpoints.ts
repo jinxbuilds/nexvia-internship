@@ -1,5 +1,6 @@
 import { api } from "./client";
 import type {
+  Attachment,
   AuditEntry,
   Board,
   BoardKind,
@@ -16,6 +17,7 @@ import type {
   Role,
   Sprint,
   StatusCategory,
+  UploadTarget,
   User,
   Workflow,
   Workspace,
@@ -42,6 +44,7 @@ export const keys = {
   sprints: (slug: string, projectId: string) => ["w", slug, "sprints", projectId] as const,
   audit: (slug: string, entityType: string) => ["w", slug, "audit", entityType] as const,
   comments: (slug: string, issueId: string) => ["w", slug, "comments", issueId] as const,
+  attachments: (slug: string, issueId: string) => ["w", slug, "attachments", issueId] as const,
 };
 
 // --- auth ---
@@ -138,6 +141,22 @@ export const commentApi = {
   update: (slug: string, commentId: string, body: string) =>
     api<IssueComment>(`${w(slug)}/comments/${commentId}`, { method: "PATCH", body: { body } }),
   remove: (slug: string, commentId: string) => api<void>(`${w(slug)}/comments/${commentId}`, { method: "DELETE" }),
+};
+
+// --- attachments ---
+export const attachmentApi = {
+  list: (slug: string, issueId: string) => api<ListResponse<Attachment>>(`${w(slug)}/issues/${issueId}/attachments`),
+  requestUpload: (slug: string, issueId: string, body: { fileName: string; contentType: string; sizeBytes: number }) =>
+    api<{ attachment: Attachment; upload: UploadTarget }>(`${w(slug)}/issues/${issueId}/attachments`, {
+      method: "POST",
+      body,
+    }),
+  confirm: (slug: string, attachmentId: string) =>
+    api<Attachment>(`${w(slug)}/attachments/${attachmentId}/confirm`, { method: "POST", body: {} }),
+  downloadUrl: (slug: string, attachmentId: string) =>
+    api<{ url: string; expiresAt: string }>(`${w(slug)}/attachments/${attachmentId}/download`),
+  remove: (slug: string, attachmentId: string) =>
+    api<void>(`${w(slug)}/attachments/${attachmentId}`, { method: "DELETE" }),
 };
 
 // --- sprints ---

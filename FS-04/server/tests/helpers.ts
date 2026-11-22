@@ -73,6 +73,27 @@ export async function createSprint(user: TestUser, slug: string, projectId: stri
   return res.body as { id: string; state: string };
 }
 
+export const PNG_BYTES = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(56, 7)]);
+
+/** Uploads a file through the local storage driver (request + PUT, which also confirms). */
+export async function uploadAttachment(
+  user: TestUser,
+  slug: string,
+  issueId: string,
+  file: { fileName?: string; contentType?: string; body?: Buffer } = {},
+) {
+  const body = file.body ?? Buffer.from("hello attachment");
+  const res = await user.agent.post(`/api/w/${slug}/issues/${issueId}/attachments`).send({
+    fileName: file.fileName ?? "notes.txt",
+    contentType: file.contentType ?? "text/plain",
+    sizeBytes: body.length,
+  });
+  expect(res.status).toBe(201);
+  const put = await user.agent.put(res.body.upload.url).set("Content-Type", "application/octet-stream").send(body);
+  expect(put.status).toBe(200);
+  return put.body as { id: string; status: string; fileName: string };
+}
+
 /** Owner + workspace + project: the usual starting point of a test. */
 export async function setupWorkspace(name = "Acme", key = "PROJ") {
   const owner = await registerUser(`${name} Owner`);

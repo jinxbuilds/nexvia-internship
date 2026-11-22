@@ -47,7 +47,7 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 |---|---|
 | Custom workflows (OWNER/ADMIN editor: add/rename/re-categorise/reorder/delete-with-move statuses, transition matrix; audited) | Completed and tested |
 | Comments (Markdown rendered sanitised, images shown as links, edited marker, newest-first pagination, per-role rules; audited) | Completed and tested |
-| Attachments (S3) | Planned |
+| Attachments (S3 presigned upload/download, confirm step, tenant key layout, stale-upload sweep, local driver; audited) | Completed and tested (production rollout pending) |
 | Invitations (email invite flow; model `Invitation`) | Planned |
 | Webhooks (HMAC-SHA256, retries with backoff, delivery log) — BullMQ | Planned |
 | Background jobs: notifications, sprint reports — BullMQ | Planned |
@@ -72,6 +72,7 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 1. **Backend framework:** the brief's tool list says Node.js/Express/Prisma, but milestones 2 and 5 mention Django REST Framework and Celery. We use **Node.js + Express + Prisma**. "Permissions per role" is an Express RBAC middleware; Celery's role will be filled by **BullMQ + Redis**. Reason: one language across both projects, and Celery has no official Windows support.
 2. **Members in P0:** owners and admins add *already registered* users by email. The invitation flow (Invitation model, email link) is P1.
 3. **Deleting a workflow status moves its issues without checking transitions.** The admin picks the target status; the move is recorded in the `workflow.status_deleted` audit entry (count and target) rather than as one `issue.transitioned` entry per issue.
+4. **Stale-upload cleanup runs in the API process, not in BullMQ (yet).** Every API replica sweeps at start-up and hourly; the sweep is safe to run concurrently (see the attachments entry). It can move to a BullMQ repeatable job once the workers exist.
 
 ---
 
@@ -89,6 +90,10 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 - **Routes as data:** each module exports a `WorkspaceRoute[]` (method, path, permission, handler). The app builds the router from those lists. The cross-tenant suite reads the same list, so a new route without a cross-tenant test fails the guard test.
 
 ## Known limitations / issues
+
+- **Attachment objects are deleted after the database commit.** If S3 is unreachable at that moment the row is gone but the object stays (logged as `failed to delete stored attachment`). Objects are private and keyed per workspace, so this costs storage, not data exposure.
+- **A very slow upload can race the stale sweep.** The sweep removes PENDING rows older than 1 hour; upload URLs expire after 5 minutes, so an upload would have to start in time and still be running an hour later to leave an orphaned object.
+- **No per-workspace storage quota** yet (only the 10 MB per-file limit).
 
 - **Rank ties:** two clients inserting between the same two cards at the same moment can produce equal ranks. Lists tie-break on `id`, and the next reorder fixes it. Rebalancing is not implemented.
 - **pg deprecation warning in tests:** pg 8.23 warns "Calling client.query() when the client is already executing a query". The stack trace shows it comes from inside `@prisma/adapter-pg` (parallel relation loads inside an interactive transaction), not from our code. It is harmless with pg 8. Re-check when upgrading Prisma or pg.
@@ -309,3 +314,42 @@ Production stack, set up 2026-11-21. Secret **values** live only in the git-igno
 - **Tests:** server `comments.test.ts` (5: create/edit/audit, validation, cursor pagination, full role matrix incl. "owner cannot edit someone else's comment", delete audit + cascade with the issue) + cross-tenant suite (4 new routes, comments in the snapshot); client `comments.test.tsx` (7: Markdown + XSS stripping, images as links with no `<img>`, edited marker + load older, viewer read-only, member/admin button visibility, post/edit/delete flow). Server 68, client 31 passing; typecheck and build clean.
 - **Manual check (local):** posted a comment with bold, code, a list, a link, an image and inline `<b onclick>`: the image rendered as a link, no `<img>` or `onclick` in the DOM, and the browser made no request to the image host.
 - Status: **Completed and tested**.
+
+### 2026-11-22 — P1: attachments on issues (AWS S3)
+
+- **Model:** `Attachment` (migration `20261122140814_attachments`): `fileName`, `contentType`, `sizeBytes`, `storageKey` (unique), `storageDriver` (LOCAL | S3), `status` (PENDING | READY), `confirmedAt`; compound FK to `Issue` with `ON DELETE CASCADE`. Ids are generated in the API because the key needs the id before the row exists.
+- **Key layout (per tenant):** `workspaces/<workspaceId>/issues/<issueId>/<attachmentId>/<safe file name>` (ASCII, accents stripped, at most 100 characters, extension kept). The original name is kept for display and downloads.
+- **Allow-list:** PNG, JPEG, GIF, WebP, PDF, ZIP, DOCX, XLSX, PPTX, TXT/LOG, CSV, Markdown, JSON. The extension must match the declared type; size 1 byte to 10 MB.
+- **API** (`server/src/modules/attachments/`, drivers in `server/src/storage/`):
+  - `POST /issues/:issueId/attachments` `{fileName, contentType, sizeBytes}` creates a PENDING row and returns the upload target. S3: a presigned PUT (5 min) that signs `content-type` and `content-length`, so S3 refuses any other type or size; no checksum parameter (`requestChecksumCalculation: "WHEN_REQUIRED"`).
+  - `POST /attachments/:attachmentId/confirm` (uploader only): HeadObject (missing: 409 `UPLOAD_NOT_FOUND`); the size must match (else the object is deleted, 400 `SIZE_MISMATCH`); the first 512 bytes must fit the type (magic bytes; text types must contain no NUL byte; else deleted, 415 `CONTENT_MISMATCH`). Then PENDING becomes READY through a **conditional** update, with an `attachment.created` audit row, in one transaction.
+  - `GET /issues/:issueId/attachments` lists READY attachments. `GET /attachments/:attachmentId/download` returns `{url, expiresAt}`: a presigned GET (60 s) with `response-content-disposition: attachment; filename="…"; filename*=UTF-8''…` and the recorded content type. It is issued only after the session, workspace membership, role (`attachment:read`) and tenant-scoped lookup succeed; `Cache-Control: no-store`.
+  - `DELETE /attachments/:attachmentId`: the uploader, or OWNER/ADMIN (`attachment:moderate`). Row and `attachment.deleted` audit in a transaction, then the object.
+  - Deleting an issue, project or workspace collects the attachment keys in the same transaction and deletes the objects after the commit.
+  - Permissions: `attachment:read` for all roles, `attachment:write` for OWNER/ADMIN/MEMBER, `attachment:moderate` for OWNER/ADMIN.
+- **Local driver** (the default, for development and tests): files under `server/uploads/` (git-ignored). The upload target is `PUT /api/w/:slug/attachments/:id/content` (sent as `application/octet-stream`, at most the declared size, confirmed in the same request); downloads stream from `GET …/content` with the same headers. Both sit behind the normal auth and tenant checks. With S3 active the API refuses bytes (409 `DIRECT_UPLOAD_REQUIRED`).
+- **Stale uploads, safe with several replicas:** `removeStaleAttachments` runs at API start-up and hourly (`server.ts`). It deletes PENDING rows older than 1 hour with a single `DELETE … WHERE status = 'PENDING' AND "createdAt" < cutoff RETURNING "storageKey"`. Postgres locks each row it deletes, so when two replicas sweep at the same time the second DELETE waits, re-checks the condition and skips rows that are already gone: every key is returned to exactly one replica, and only that replica deletes the object (DeleteObject is idempotent anyway). Confirm only moves a row that is still PENDING (`updateMany … where status = PENDING`; a count of 0 gives 409), so a sweep/confirm race ends either as a swept upload (confirm fails and the client shows an error) or as a READY attachment, never as a READY row without its object. A test runs two sweeps concurrently and checks each stale row is removed exactly once. The S3 lifecycle rule also aborts incomplete multipart uploads after 1 day.
+- **Client:** an "Attachments" section in the issue dialog (`IssueAttachments.tsx`): file picker with the same allow-list and 10 MB check; PUT to the target (presigned S3 URL **without** credentials, the API URL with the session cookie); confirm when required; list with size, uploader and date; Download (a fresh URL each time); Delete for the uploader or OWNER/ADMIN. VIEWER can only download.
+- **AWS resources** (the account's project home region **ap-southeast-2**, CLI profile `nexvia`):
+
+| Resource | Configuration |
+|---|---|
+| S3 bucket `nexvia-fs04-attachments-048d03` | ap-southeast-2; Block Public Access (all four); Object Ownership `BucketOwnerEnforced` (ACLs off); default encryption SSE-S3 (AES256) with bucket key; CORS: origins `http://localhost:5173` and `https://nexvia-fs04-jinx.vercel.app`, methods PUT/GET/HEAD, header `content-type`, expose `ETag`, max age 3000 s; lifecycle `abort-incomplete-uploads` (prefix `workspaces/`, 1 day); bucket policy `DenyInsecureTransport` (denies any request with `aws:SecureTransport = false`). |
+| IAM user `nexvia-fs04-app` | Tag `project=nexvia-fs04`. Inline policy `fs04-attachments`: `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` on `arn:aws:s3:::nexvia-fs04-attachments-048d03/workspaces/*` only (no ListBucket, no other bucket, no IAM). One access key, stored only in the git-ignored `FS-04/.env.production.local`, written there by a script without being printed. |
+
+- **Environment variables** (names only; see `.env.example`): `STORAGE_DRIVER` (local or s3), `UPLOADS_DIR`, `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `S3_UPLOAD_URL_TTL_SECONDS` (default 300), `S3_DOWNLOAD_URL_TTL_SECONDS` (default 60). With `STORAGE_DRIVER=s3` the bucket, region and both keys are required at start-up.
+- **Tests:**
+  - Server `attachments.test.ts` (8, local driver): full flow with headers and audit; validation and viewer 403; size and content mismatch; uploader-only PUT; per-role delete with file removal; cleanup on issue, project and workspace delete; concurrent sweep; a swept upload cannot be confirmed.
+  - Server `attachments-s3.test.ts` (5, in-memory S3 client with the real presigner): PUT host, region, key layout, `X-Amz-SignedHeaders=content-length;content-type;host`, expiry, no checksum; the API refuses bytes; confirm missing / ok / twice / wrong size / wrong magic bytes; GET expiry, `response-content-disposition`, `response-content-type`; cross-tenant download, list, confirm and delete return 404 with no URL; the object is deleted with the attachment and with its issue.
+  - RBAC and cross-tenant suite: 7 new routes, attachments in the snapshot.
+  - Client `attachments.test.tsx` (8): S3 flow with `credentials: "omit"` and confirm; local flow with cookies; client-side type and size refusal; a failed S3 PUT shows the error and skips confirm; download; viewer; member and admin delete.
+  - Server 81, client 39 passing; typecheck and build clean.
+- **Real AWS check from localhost** (local API with `STORAGE_DRIVER=s3`, local database; `node scripts/check-attachments-aws.mjs http://localhost:4000 nexvia-fs04-attachments-048d03 nexvia`): **23/23 passed.**
+  - Presigned PUT to the Sydney bucket under the tenant key. S3 itself rejected a PUT with another Content-Type (403) and with another size (403); the signed PUT returned 200; confirm gave READY.
+  - Download: bytes identical, `Content-Disposition: attachment; …filename*=UTF-8''…`, `Content-Type: application/pdf`, `x-amz-server-side-encryption: AES256`, URL valid for 60 s.
+  - **Anonymous GET of the object: 403**; anonymous listing 403; plain HTTP 403.
+  - **A user of another workspace: download, list and delete all 404, with no URL in the response.**
+  - Delete 204, then HeadObject 404.
+  - Also uploaded a PDF from the browser on `http://localhost:5173` through the UI (bucket CORS, presigned PUT, confirm).
+  - App key scope: listing the bucket, writing outside `workspaces/`, listing buckets and IAM calls are all AccessDenied; writing and deleting inside `workspaces/` work.
+- Status: **Completed and tested** locally and against AWS. Production rollout (image, `ca-fs04-api` secrets and env, Vercel) is the next step.

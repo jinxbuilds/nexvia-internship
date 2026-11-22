@@ -3,6 +3,7 @@ import { permissionsFor } from "../../auth/permissions.js";
 import { writeAudit } from "../../lib/audit.js";
 import { conflict } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
+import { deleteStoredFiles } from "../../storage/index.js";
 import type { TenantContext } from "../../types/express.js";
 import { slugify, type CreateWorkspaceInput } from "./workspaces.schemas.js";
 
@@ -83,7 +84,12 @@ export async function update(ctx: TenantContext, name: string) {
   });
 }
 
-/** Deletes the workspace and, via cascading foreign keys, all of its data. */
+/** Deletes the workspace and, via cascading foreign keys, all of its data; then its attachment objects. */
 export async function remove(ctx: TenantContext) {
-  await prisma.workspace.delete({ where: { id: ctx.workspaceId } });
+  const keys = await prisma.$transaction(async (tx) => {
+    const rows = await tx.attachment.findMany({ where: { workspaceId: ctx.workspaceId }, select: { storageKey: true } });
+    await tx.workspace.delete({ where: { id: ctx.workspaceId } });
+    return rows.map((r) => r.storageKey);
+  });
+  await deleteStoredFiles(keys);
 }

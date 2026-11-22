@@ -22,6 +22,7 @@ import {
   createWorkspace,
   registerUser,
   type TestUser,
+  uploadAttachment,
 } from "./helpers.js";
 
 type Fixture = Awaited<ReturnType<typeof buildTenant>>;
@@ -38,6 +39,7 @@ async function buildTenant(name: string, key: string, owner: TestUser, member: T
     .post(`/api/w/${workspace.slug}/issues/${issue.id}/comments`)
     .send({ body: `${name} comment` });
   expect(comment.status).toBe(201);
+  const attachment = await uploadAttachment(owner, workspace.slug, issue.id, { fileName: `${name}.txt` });
   return {
     owner,
     member,
@@ -55,6 +57,7 @@ async function buildTenant(name: string, key: string, owner: TestUser, member: T
       userId: member.id,
       statusId: project.inReview,
       commentId: comment.body.id,
+      attachmentId: attachment.id,
     } as Record<string, string>,
   };
 }
@@ -74,6 +77,7 @@ async function snapshot(workspaceId: string) {
     sprints: await prisma.sprint.findMany({ where, orderBy }),
     issues: await prisma.issue.findMany({ where, orderBy }),
     comments: await prisma.comment.findMany({ where, orderBy }),
+    attachments: await prisma.attachment.findMany({ where, orderBy }),
     auditLogs: await prisma.auditLog.findMany({ where, orderBy }),
   };
   return JSON.stringify(data);
@@ -105,6 +109,8 @@ function validBody(key: string, a: Fixture): object | undefined {
     "POST /issues/:issueId/sprint": { sprintId: null },
     "POST /issues/:issueId/comments": { body: "Hacked comment" },
     "PATCH /comments/:commentId": { body: "Hacked" },
+    "POST /issues/:issueId/attachments": { fileName: "hack.txt", contentType: "text/plain", sizeBytes: 4 },
+    "POST /attachments/:attachmentId/confirm": {},
     "POST /projects/:projectId/sprints": { name: "Hacked sprint" },
     "PATCH /sprints/:sprintId": { name: "Hacked sprint" },
     "POST /sprints/:sprintId/start": {},
@@ -122,7 +128,7 @@ function fillPath(path: string, ids: Record<string, string>) {
 }
 
 function send(user: TestUser, method: string, url: string, body?: object) {
-  const req = user.agent[method as "get" | "post" | "patch" | "delete"](url);
+  const req = user.agent[method as "get" | "post" | "put" | "patch" | "delete"](url);
   return body === undefined ? req : req.send(body);
 }
 
@@ -187,6 +193,13 @@ describe("cross-tenant isolation", () => {
         "POST /issues/:issueId/comments",
         "PATCH /comments/:commentId",
         "DELETE /comments/:commentId",
+        "GET /issues/:issueId/attachments",
+        "POST /issues/:issueId/attachments",
+        "POST /attachments/:attachmentId/confirm",
+        "PUT /attachments/:attachmentId/content",
+        "GET /attachments/:attachmentId/content",
+        "GET /attachments/:attachmentId/download",
+        "DELETE /attachments/:attachmentId",
         "GET /projects/:projectId/sprints",
         "POST /projects/:projectId/sprints",
         "GET /sprints/:sprintId",

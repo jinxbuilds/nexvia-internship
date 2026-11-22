@@ -21,6 +21,9 @@ export type Permission =
   | "comment:read"
   | "comment:write"
   | "comment:moderate"
+  | "attachment:read"
+  | "attachment:write"
+  | "attachment:moderate"
   | "audit:read";
 
 export interface User {
@@ -175,6 +178,27 @@ export interface IssueComment {
   updatedAt: string;
   editedAt: string | null;
   author: { id: string; name: string };
+}
+
+export interface Attachment {
+  id: string;
+  issueId: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  status: "PENDING" | "READY";
+  createdAt: string;
+  confirmedAt: string | null;
+  uploader: { id: string; name: string };
+}
+
+/** Where to send the file: a presigned S3 URL, or the API itself with the local storage driver. */
+export interface UploadTarget {
+  method: "PUT";
+  url: string;
+  headers: Record<string, string>;
+  /** API path to call after the upload; null when the upload request already confirms it. */
+  confirmUrl: string | null;
 }
 
 export interface ListResponse<T> {

@@ -54,6 +54,16 @@ enum SprintState {
   COMPLETED
 }
 
+enum StorageDriver {
+  LOCAL
+  S3
+}
+
+enum AttachmentStatus {
+  PENDING
+  READY
+}
+
 model User {
   id           String   @id @default(uuid(7)) @db.Uuid
   email        String   @unique
@@ -66,6 +76,7 @@ model User {
   reportedIssues Issue[]      @relation("IssueReporter")
   auditLogs      AuditLog[]
   comments       Comment[]
+  attachments    Attachment[]
 }
 
 model Workspace {
@@ -85,6 +96,7 @@ model Workspace {
   sprints             Sprint[]
   auditLogs           AuditLog[]
   comments            Comment[]
+  attachments         Attachment[]
 }
 
 model Membership {
@@ -244,7 +256,8 @@ model Issue {
   assignee  Membership?    @relation("IssueAssignee", fields: [workspaceId, assigneeId], references: [workspaceId, userId], onDelete: NoAction)
   reporter  User           @relation("IssueReporter", fields: [reporterId], references: [id], onDelete: NoAction)
 
-  comments Comment[]
+  comments    Comment[]
+  attachments Attachment[]
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, key])
@@ -271,6 +284,32 @@ model Comment {
 
   @@unique([workspaceId, id])
   @@index([workspaceId, issueId, createdAt, id])
+}
+
+model Attachment {
+  id            String           @id @db.Uuid
+  workspaceId   String           @db.Uuid
+  issueId       String           @db.Uuid
+  uploaderId    String           @db.Uuid
+  // Original name, shown in the UI and used in Content-Disposition.
+  fileName      String
+  contentType   String
+  sizeBytes     Int
+  // workspaces/<workspaceId>/issues/<issueId>/<attachmentId>/<safe file name>
+  storageKey    String           @unique
+  storageDriver StorageDriver
+  // PENDING until the upload is confirmed; stale PENDING rows are swept with their objects.
+  status        AttachmentStatus @default(PENDING)
+  createdAt     DateTime         @default(now())
+  confirmedAt   DateTime?
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  issue     Issue     @relation(fields: [workspaceId, issueId], references: [workspaceId, id], onDelete: Cascade)
+  uploader  User      @relation(fields: [uploaderId], references: [id], onDelete: NoAction)
+
+  @@unique([workspaceId, id])
+  @@index([workspaceId, issueId, status])
+  @@index([status, createdAt])
 }
 
 model AuditLog {

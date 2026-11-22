@@ -23,7 +23,7 @@ interface RequestOptions {
  * the page's own origin (Vite proxy in dev, Vercel rewrite in production), which keeps the session
  * cookie first-party. A different origin would need CORS and cross-site cookies on the server.
  */
-function apiBase(): string {
+export function apiBase(): string {
   return import.meta.env.VITE_API_BASE_URL?.trim() || window.location.origin;
 }
 

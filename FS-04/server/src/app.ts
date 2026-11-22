@@ -10,6 +10,7 @@ import { requireAuth } from "./middleware/auth.js";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
 import { loadWorkspace } from "./middleware/workspace-context.js";
 import { authRouter, type AuthRateLimit } from "./modules/auth/auth.routes.js";
+import { attachmentRoutes } from "./modules/attachments/attachments.routes.js";
 import { auditRoutes } from "./modules/audit/audit.routes.js";
 import { boardRoutes } from "./modules/boards/boards.routes.js";
 import { commentRoutes } from "./modules/comments/comments.routes.js";
@@ -29,6 +30,7 @@ export const WORKSPACE_ROUTES: readonly WorkspaceRoute[] = [
   ...boardRoutes,
   ...issueRoutes,
   ...commentRoutes,
+  ...attachmentRoutes,
   ...sprintRoutes,
   ...auditRoutes,
 ];
