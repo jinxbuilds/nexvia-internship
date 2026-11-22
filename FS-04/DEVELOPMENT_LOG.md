@@ -46,7 +46,7 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 | Feature | Status |
 |---|---|
 | Custom workflows (OWNER/ADMIN editor: add/rename/re-categorise/reorder/delete-with-move statuses, transition matrix; audited) | Completed and tested |
-| Comments | Planned |
+| Comments (Markdown rendered sanitised, images shown as links, edited marker, newest-first pagination, per-role rules; audited) | Completed and tested |
 | Attachments (S3) | Planned |
 | Invitations (email invite flow; model `Invitation`) | Planned |
 | Webhooks (HMAC-SHA256, retries with backoff, delivery log) — BullMQ | Planned |
@@ -293,4 +293,19 @@ Production stack, set up 2026-11-21. Secret **values** live only in the git-igno
 - **Client:** `/w/:slug/p/:projectId/settings/workflow` ("Edit workflow" on the board for OWNER/ADMIN; other roles see a notice). Status rows with name/category/save, ↑/↓ reorder, add form, delete dialog asking where the issues go, checkbox transition matrix with Save/Reset and a "no way in" badge for unreachable statuses. Successful edits update the cached workflow and invalidate boards, issues and the workflow audit list, so the board reflects changes immediately.
 - **Tests:** server `workflows.test.ts` (9: CRUD + audit rows, first-TODO rule, category invariant, duplicates, transition enforcement after edits, self-loops, delete-with-move and order, empty delete, roles) + RBAC row + cross-tenant suite (5 new routes, 3 body cases with another workspace's status ids); client `workflow.test.tsx` (7). Server 63, client 24 passing; typecheck and build clean.
 - **Manual check (local):** added a status, edited the matrix, Kanban board showed the new column, audit page listed the `workflow.*` entries.
+- Status: **Completed and tested**.
+
+### 2026-11-22 — P1: comments on issues
+
+- **Model:** `Comment` (migration `20261122135945_comments`): compound FK to `Issue (workspaceId, id)` with `ON DELETE CASCADE`, so comments go with their issue; index `(workspaceId, issueId, createdAt, id)` for the list. Added to the tenant-scoped models and the test TRUNCATE list.
+- **API** (`server/src/modules/comments/`):
+  - `GET /issues/:issueId/comments?cursor&limit` — newest first, keyset pagination on `(createdAt, id)` with an opaque cursor (limit 1–50, default 20); `{ data, nextCursor }`.
+  - `POST /issues/:issueId/comments` — body 1–10 000 characters after trimming.
+  - `PATCH /comments/:commentId` — **author only**, whatever the role (403 otherwise); sets `editedAt` (saving identical text is not an edit).
+  - `DELETE /comments/:commentId` — the author, or OWNER/ADMIN (`comment:moderate`).
+  - Permissions: `comment:read` all roles, `comment:write` OWNER/ADMIN/MEMBER, `comment:moderate` OWNER/ADMIN. VIEWER is read-only.
+- **Audit:** `comment.created`, `comment.updated` (before/after text), `comment.deleted` (deleted text and original author); `comment` added to the audit filter.
+- **Client:** comments section at the bottom of the issue dialog (`IssueComments.tsx`): add box (Markdown), list with author, time and "(edited)" marker, "Load older comments", Edit for your own, Delete for your own or for OWNER/ADMIN. Rendering (`Markdown.tsx`): `react-markdown` 10.1.0 + `remark-gfm` 4.0.1 + `rehype-sanitize` 6.0.0. Raw HTML in the source is not rendered, `rehype-sanitize` applies GitHub's allow-list, unsafe URLs (`javascript:` etc.) are removed, links open in a new tab with `rel="noopener noreferrer nofollow"`, and **images are never loaded**: `![alt](url)` renders as a link (text = alt, or the URL), so a comment cannot make readers' browsers fetch a third-party URL.
+- **Tests:** server `comments.test.ts` (5: create/edit/audit, validation, cursor pagination, full role matrix incl. "owner cannot edit someone else's comment", delete audit + cascade with the issue) + cross-tenant suite (4 new routes, comments in the snapshot); client `comments.test.tsx` (7: Markdown + XSS stripping, images as links with no `<img>`, edited marker + load older, viewer read-only, member/admin button visibility, post/edit/delete flow). Server 68, client 31 passing; typecheck and build clean.
+- **Manual check (local):** posted a comment with bold, code, a list, a link, an image and inline `<b onclick>`: the image rendered as a link, no `<img>` or `onclick` in the DOM, and the browser made no request to the image host.
 - Status: **Completed and tested**.

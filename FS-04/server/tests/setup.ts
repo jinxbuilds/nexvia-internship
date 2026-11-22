@@ -3,6 +3,7 @@ import { prisma } from "../src/lib/prisma.js";
 
 const TABLES = [
   "AuditLog",
+  "Comment",
   "Issue",
   "Sprint",
   "Board",

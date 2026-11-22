@@ -65,6 +65,7 @@ model User {
   memberships    Membership[]
   reportedIssues Issue[]      @relation("IssueReporter")
   auditLogs      AuditLog[]
+  comments       Comment[]
 }
 
 model Workspace {
@@ -83,6 +84,7 @@ model Workspace {
   issues              Issue[]
   sprints             Sprint[]
   auditLogs           AuditLog[]
+  comments            Comment[]
 }
 
 model Membership {
@@ -242,12 +244,33 @@ model Issue {
   assignee  Membership?    @relation("IssueAssignee", fields: [workspaceId, assigneeId], references: [workspaceId, userId], onDelete: NoAction)
   reporter  User           @relation("IssueReporter", fields: [reporterId], references: [id], onDelete: NoAction)
 
+  comments Comment[]
+
   @@unique([workspaceId, id])
   @@unique([workspaceId, key])
   @@unique([projectId, number])
   @@index([workspaceId, projectId, statusId, rank])
   @@index([workspaceId, sprintId])
   @@index([workspaceId, assigneeId])
+}
+
+model Comment {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  workspaceId String    @db.Uuid
+  issueId     String    @db.Uuid
+  authorId    String    @db.Uuid
+  // Markdown source; the client renders it sanitised.
+  body        String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  editedAt    DateTime?
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  issue     Issue     @relation(fields: [workspaceId, issueId], references: [workspaceId, id], onDelete: Cascade)
+  author    User      @relation(fields: [authorId], references: [id], onDelete: NoAction)
+
+  @@unique([workspaceId, id])
+  @@index([workspaceId, issueId, createdAt, id])
 }
 
 model AuditLog {

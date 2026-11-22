@@ -34,6 +34,10 @@ async function buildTenant(name: string, key: string, owner: TestUser, member: T
   const nextSprint = await createSprint(owner, workspace.slug, project.id, `${name} next sprint`);
   const issue = await createIssue(owner, workspace.slug, project.id, { sprintId: sprint.id, assigneeId: member.id });
   const other = await createIssue(owner, workspace.slug, project.id);
+  const comment = await owner.agent
+    .post(`/api/w/${workspace.slug}/issues/${issue.id}/comments`)
+    .send({ body: `${name} comment` });
+  expect(comment.status).toBe(201);
   return {
     owner,
     member,
@@ -50,6 +54,7 @@ async function buildTenant(name: string, key: string, owner: TestUser, member: T
       sprintId: sprint.id,
       userId: member.id,
       statusId: project.inReview,
+      commentId: comment.body.id,
     } as Record<string, string>,
   };
 }
@@ -68,6 +73,7 @@ async function snapshot(workspaceId: string) {
     boards: await prisma.board.findMany({ where, orderBy }),
     sprints: await prisma.sprint.findMany({ where, orderBy }),
     issues: await prisma.issue.findMany({ where, orderBy }),
+    comments: await prisma.comment.findMany({ where, orderBy }),
     auditLogs: await prisma.auditLog.findMany({ where, orderBy }),
   };
   return JSON.stringify(data);
@@ -97,6 +103,8 @@ function validBody(key: string, a: Fixture): object | undefined {
     "PATCH /issues/:issueId": { title: "Hacked" },
     "POST /issues/:issueId/move": { statusId: a.project.inProgress },
     "POST /issues/:issueId/sprint": { sprintId: null },
+    "POST /issues/:issueId/comments": { body: "Hacked comment" },
+    "PATCH /comments/:commentId": { body: "Hacked" },
     "POST /projects/:projectId/sprints": { name: "Hacked sprint" },
     "PATCH /sprints/:sprintId": { name: "Hacked sprint" },
     "POST /sprints/:sprintId/start": {},
@@ -175,6 +183,10 @@ describe("cross-tenant isolation", () => {
         "DELETE /issues/:issueId",
         "POST /issues/:issueId/move",
         "POST /issues/:issueId/sprint",
+        "GET /issues/:issueId/comments",
+        "POST /issues/:issueId/comments",
+        "PATCH /comments/:commentId",
+        "DELETE /comments/:commentId",
         "GET /projects/:projectId/sprints",
         "POST /projects/:projectId/sprints",
         "GET /sprints/:sprintId",

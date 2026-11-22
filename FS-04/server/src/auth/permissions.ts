@@ -29,6 +29,11 @@ export const PERMISSIONS = {
   "issue:write": CONTRIBUTORS,
   "issue:delete": ADMINS,
 
+  "comment:read": ALL,
+  "comment:write": CONTRIBUTORS,
+  // Delete other people's comments (everyone may delete their own).
+  "comment:moderate": ADMINS,
+
   "audit:read": ADMINS,
 } as const satisfies Record<string, readonly Role[]>;
 

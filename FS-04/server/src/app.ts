@@ -12,6 +12,7 @@ import { loadWorkspace } from "./middleware/workspace-context.js";
 import { authRouter, type AuthRateLimit } from "./modules/auth/auth.routes.js";
 import { auditRoutes } from "./modules/audit/audit.routes.js";
 import { boardRoutes } from "./modules/boards/boards.routes.js";
+import { commentRoutes } from "./modules/comments/comments.routes.js";
 import { issueRoutes } from "./modules/issues/issues.routes.js";
 import { memberRoutes } from "./modules/members/members.routes.js";
 import { projectRoutes } from "./modules/projects/projects.routes.js";
@@ -27,6 +28,7 @@ export const WORKSPACE_ROUTES: readonly WorkspaceRoute[] = [
   ...workflowRoutes,
   ...boardRoutes,
   ...issueRoutes,
+  ...commentRoutes,
   ...sprintRoutes,
   ...auditRoutes,
 ];

@@ -18,6 +18,9 @@ export type Permission =
   | "issue:read"
   | "issue:write"
   | "issue:delete"
+  | "comment:read"
+  | "comment:write"
+  | "comment:moderate"
   | "audit:read";
 
 export interface User {
@@ -161,6 +164,17 @@ export interface AuditEntry {
   after: unknown;
   createdAt: string;
   actor: { id: string; name: string };
+}
+
+export interface IssueComment {
+  id: string;
+  issueId: string;
+  /** Markdown source. */
+  body: string;
+  createdAt: string;
+  updatedAt: string;
+  editedAt: string | null;
+  author: { id: string; name: string };
 }
 
 export interface ListResponse<T> {

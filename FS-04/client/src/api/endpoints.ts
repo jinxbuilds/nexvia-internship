@@ -5,6 +5,7 @@ import type {
   BoardKind,
   BoardView,
   IssueCard,
+  IssueComment,
   IssueDetail,
   IssuePriority,
   IssueType,
@@ -40,6 +41,7 @@ export const keys = {
   issue: (slug: string, issueId: string) => ["w", slug, "issue", issueId] as const,
   sprints: (slug: string, projectId: string) => ["w", slug, "sprints", projectId] as const,
   audit: (slug: string, entityType: string) => ["w", slug, "audit", entityType] as const,
+  comments: (slug: string, issueId: string) => ["w", slug, "comments", issueId] as const,
 };
 
 // --- auth ---
@@ -125,6 +127,17 @@ export const issueApi = {
     api<IssueDetail>(`${w(slug)}/issues/${issueId}/move`, { method: "POST", body }),
   setSprint: (slug: string, issueId: string, sprintId: string | null) =>
     api<IssueDetail>(`${w(slug)}/issues/${issueId}/sprint`, { method: "POST", body: { sprintId } }),
+};
+
+// --- comments ---
+export const commentApi = {
+  list: (slug: string, issueId: string, query: { cursor?: string; limit?: number }) =>
+    api<{ data: IssueComment[]; nextCursor: string | null }>(`${w(slug)}/issues/${issueId}/comments`, { query }),
+  create: (slug: string, issueId: string, body: string) =>
+    api<IssueComment>(`${w(slug)}/issues/${issueId}/comments`, { method: "POST", body: { body } }),
+  update: (slug: string, commentId: string, body: string) =>
+    api<IssueComment>(`${w(slug)}/comments/${commentId}`, { method: "PATCH", body: { body } }),
+  remove: (slug: string, commentId: string) => api<void>(`${w(slug)}/comments/${commentId}`, { method: "DELETE" }),
 };
 
 // --- sprints ---
