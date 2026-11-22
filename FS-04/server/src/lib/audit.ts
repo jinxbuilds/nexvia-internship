@@ -2,7 +2,7 @@ import type { Prisma } from "../generated/prisma/client.js";
 import type { TenantContext } from "../types/express.js";
 import type { TenantTx } from "./tenant-prisma.js";
 
-export type AuditEntity = "workspace" | "member" | "project" | "board" | "issue" | "sprint";
+export type AuditEntity = "workspace" | "member" | "project" | "board" | "issue" | "sprint" | "workflow";
 
 export interface AuditEntry {
   entityType: AuditEntity;

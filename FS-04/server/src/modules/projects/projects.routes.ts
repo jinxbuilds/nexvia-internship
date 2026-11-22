@@ -7,5 +7,4 @@ export const projectRoutes: WorkspaceRoute[] = [
   { method: "get", path: "/projects/:projectId", permission: "project:read", handler: controller.get },
   { method: "patch", path: "/projects/:projectId", permission: "project:write", handler: controller.update },
   { method: "delete", path: "/projects/:projectId", permission: "project:write", handler: controller.remove },
-  { method: "get", path: "/projects/:projectId/workflow", permission: "project:read", handler: controller.workflow },
 ];

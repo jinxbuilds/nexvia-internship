@@ -16,6 +16,7 @@ import { issueRoutes } from "./modules/issues/issues.routes.js";
 import { memberRoutes } from "./modules/members/members.routes.js";
 import { projectRoutes } from "./modules/projects/projects.routes.js";
 import { sprintRoutes } from "./modules/sprints/sprints.routes.js";
+import { workflowRoutes } from "./modules/workflows/workflows.routes.js";
 import { workspaceRoutes, workspacesRouter } from "./modules/workspaces/workspaces.routes.js";
 
 /** Every route under /api/w/:workspaceSlug. Exported for the cross-tenant test suite. */
@@ -23,6 +24,7 @@ export const WORKSPACE_ROUTES: readonly WorkspaceRoute[] = [
   ...workspaceRoutes,
   ...memberRoutes,
   ...projectRoutes,
+  ...workflowRoutes,
   ...boardRoutes,
   ...issueRoutes,
   ...sprintRoutes,

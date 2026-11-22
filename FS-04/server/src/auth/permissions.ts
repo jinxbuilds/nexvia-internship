@@ -20,6 +20,8 @@ export const PERMISSIONS = {
   "board:read": ALL,
   "board:write": ADMINS,
 
+  "workflow:write": ADMINS,
+
   "sprint:read": ALL,
   "sprint:write": ADMINS,
 

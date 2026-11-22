@@ -1,4 +1,4 @@
-import { generateKeyBetween } from "fractional-indexing";
+import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { badRequest } from "./errors.js";
 
 /**
@@ -11,4 +11,9 @@ export function rankBetween(prev: string | null, next: string | null): string {
     throw badRequest("The neighbouring issues are not in order; reload the board and try again");
   }
   return generateKeyBetween(prev, next);
+}
+
+/** `count` increasing ranks placed after `last` (the end of a column). */
+export function ranksAfter(last: string | null, count: number): string[] {
+  return generateNKeysBetween(last, null, count);
 }

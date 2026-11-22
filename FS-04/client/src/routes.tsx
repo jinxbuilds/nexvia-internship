@@ -8,6 +8,7 @@ import { BacklogPage } from "./pages/BacklogPage";
 import { BoardPage } from "./pages/BoardPage";
 import { MembersPage } from "./pages/MembersPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
+import { WorkflowPage } from "./pages/WorkflowPage";
 import { WorkspacesPage } from "./pages/WorkspacesPage";
 import { WorkspaceLayout } from "./workspace/WorkspaceLayout";
 
@@ -51,6 +52,7 @@ export const routes: RouteObject[] = [
               { path: "audit", element: <AuditPage /> },
               { path: "p/:projectId/board", element: <BoardPage /> },
               { path: "p/:projectId/backlog", element: <BacklogPage /> },
+              { path: "p/:projectId/settings/workflow", element: <WorkflowPage /> },
             ],
           },
         ],

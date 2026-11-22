@@ -12,6 +12,7 @@ export type Permission =
   | "project:write"
   | "board:read"
   | "board:write"
+  | "workflow:write"
   | "sprint:read"
   | "sprint:write"
   | "issue:read"

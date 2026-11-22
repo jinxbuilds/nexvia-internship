@@ -1,7 +1,6 @@
 import type { Request, Response } from "express";
 import { parseId } from "../../lib/validation.js";
 import { ctxOf } from "../../middleware/workspace-context.js";
-import * as workflows from "../workflows/workflows.service.js";
 import { createProjectSchema, updateProjectSchema } from "./projects.schemas.js";
 import * as service from "./projects.service.js";
 
@@ -29,8 +28,4 @@ export async function update(req: Request, res: Response) {
 export async function remove(req: Request, res: Response) {
   await service.remove(ctxOf(req), projectId(req));
   res.status(204).end();
-}
-
-export async function workflow(req: Request, res: Response) {
-  res.json(await workflows.getForProject(ctxOf(req).db, projectId(req)));
 }

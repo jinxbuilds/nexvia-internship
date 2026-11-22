@@ -69,6 +69,14 @@ export function BoardPage() {
             ))}
           </select>
         )}
+        {can("workflow:write") && (
+          <Link
+            to={`/w/${slug}/p/${projectId}/settings/workflow`}
+            className="rounded-md px-3 py-1.5 text-sm font-medium text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50"
+          >
+            Edit workflow
+          </Link>
+        )}
         {can("board:write") && boards.data && !boardList.some((b) => b.kind === "KANBAN") && (
           <Button variant="secondary" disabled={addKanban.isPending} onClick={() => addKanban.mutate()}>
             Add Kanban board

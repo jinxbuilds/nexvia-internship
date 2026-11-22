@@ -5,7 +5,7 @@ import { auditApi, keys } from "../api/endpoints";
 import { Button, EmptyState, ErrorState, PageHeader, Spinner } from "../components/ui";
 import { useWorkspace } from "../workspace/WorkspaceContext";
 
-const ENTITY_TYPES = ["", "workspace", "member", "project", "board", "issue", "sprint"] as const;
+const ENTITY_TYPES = ["", "workspace", "member", "project", "board", "workflow", "issue", "sprint"] as const;
 const PAGE_SIZE = 50;
 
 function Json({ value }: { value: unknown }) {

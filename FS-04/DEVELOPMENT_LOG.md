@@ -45,7 +45,7 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 
 | Feature | Status |
 |---|---|
-| Custom workflows (edit statuses/transitions) | Planned |
+| Custom workflows (OWNER/ADMIN editor: add/rename/re-categorise/reorder/delete-with-move statuses, transition matrix; audited) | Completed and tested |
 | Comments | Planned |
 | Attachments (S3) | Planned |
 | Invitations (email invite flow; model `Invitation`) | Planned |
@@ -71,6 +71,7 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 
 1. **Backend framework:** the brief's tool list says Node.js/Express/Prisma, but milestones 2 and 5 mention Django REST Framework and Celery. We use **Node.js + Express + Prisma**. "Permissions per role" is an Express RBAC middleware; Celery's role will be filled by **BullMQ + Redis**. Reason: one language across both projects, and Celery has no official Windows support.
 2. **Members in P0:** owners and admins add *already registered* users by email. The invitation flow (Invitation model, email link) is P1.
+3. **Deleting a workflow status moves its issues without checking transitions.** The admin picks the target status; the move is recorded in the `workflow.status_deleted` audit entry (count and target) rather than as one `issue.transitioned` entry per issue.
 
 ---
 
@@ -279,4 +280,17 @@ Production stack, set up 2026-11-21. Secret **values** live only in the git-igno
 - **Fix:** an optional `DB_TRANSACTION_TIMEOUT_MS` (default 5000, the same as Prisma's default) is passed as `transactionOptions.timeout` to the Prisma client. The production API leaves it unset; the Container App and Neon are both in Singapore (about 1–2 ms apart). It was set to 30000 for the one-off seed only.
 - The seed was rerun against the direct URL with `NODE_ENV=development` (seed.ts refuses production): 2 workspaces, 9 demo users (`@demo.test`), 120 issues. The demo password is kept as `SEED_USER_PASSWORD` in the git-ignored `FS-04/.env.production.local`.
 - Tests: server 54 passing; typecheck clean.
+- Status: **Completed and tested**.
+
+### 2026-11-22 — P1: custom workflows
+
+- **API** (`server/src/modules/workflows/`), all OWNER/ADMIN (`workflow:write`) except the read:
+  - `POST /projects/:projectId/workflow/statuses` add; `PATCH /workflow-statuses/:statusId` rename / change category; `POST /projects/:projectId/workflow/statuses/reorder` (must list every status once);
+  - `DELETE /workflow-statuses/:statusId?moveToStatusId=` — required when the status still has issues (400 `MOVE_TARGET_REQUIRED` with the count); issues are appended to the end of the target column; its transitions go with it (FK cascade); positions are compacted;
+  - `PATCH /projects/:projectId/workflow/transitions` replaces the whole matrix (unknown status → 404, self-loop → 400, duplicates collapsed).
+- **Rules, checked in the same transaction as the change:** at least one status in each of TODO / IN_PROGRESS / DONE (409 `WORKFLOW_CATEGORY_REQUIRED`, listing what is missing); unique names (409). New issues now start in the first **TODO-category** status by position, so a reorder cannot make issues start in Done. Moves read the transition table live, so an edited matrix applies to the next move.
+- **Audit:** one `workflow.*` row per change (`status_created`, `status_updated`, `statuses_reordered`, `status_deleted`, `transitions_updated`) with before/after; `workflow` added to the audit-log filter.
+- **Client:** `/w/:slug/p/:projectId/settings/workflow` ("Edit workflow" on the board for OWNER/ADMIN; other roles see a notice). Status rows with name/category/save, ↑/↓ reorder, add form, delete dialog asking where the issues go, checkbox transition matrix with Save/Reset and a "no way in" badge for unreachable statuses. Successful edits update the cached workflow and invalidate boards, issues and the workflow audit list, so the board reflects changes immediately.
+- **Tests:** server `workflows.test.ts` (9: CRUD + audit rows, first-TODO rule, category invariant, duplicates, transition enforcement after edits, self-loops, delete-with-move and order, empty delete, roles) + RBAC row + cross-tenant suite (5 new routes, 3 body cases with another workspace's status ids); client `workflow.test.tsx` (7). Server 63, client 24 passing; typecheck and build clean.
+- **Manual check (local):** added a status, edited the matrix, Kanban board showed the new column, audit page listed the `workflow.*` entries.
 - Status: **Completed and tested**.

@@ -49,6 +49,7 @@ async function buildTenant(name: string, key: string, owner: TestUser, member: T
       issueId: issue.id,
       sprintId: sprint.id,
       userId: member.id,
+      statusId: project.inReview,
     } as Record<string, string>,
   };
 }
@@ -82,6 +83,14 @@ function validBody(key: string, a: Fixture): object | undefined {
     "PATCH /members/:userId": { role: "VIEWER" },
     "POST /projects": { key: "HACK", name: "Hack" },
     "PATCH /projects/:projectId": { name: "Hacked" },
+    "POST /projects/:projectId/workflow/statuses": { name: "Hacked", category: "TODO" },
+    "POST /projects/:projectId/workflow/statuses/reorder": {
+      statusIds: [a.project.done, a.project.inReview, a.project.inProgress, a.project.todo],
+    },
+    "PATCH /projects/:projectId/workflow/transitions": {
+      transitions: [{ fromStatusId: a.project.todo, toStatusId: a.project.done }],
+    },
+    "PATCH /workflow-statuses/:statusId": { name: "Hacked" },
     "POST /projects/:projectId/boards": { name: "Hacked board" },
     "PATCH /boards/:boardId": { name: "Hacked board" },
     "POST /projects/:projectId/issues": { title: "Hacked issue" },
@@ -149,6 +158,11 @@ describe("cross-tenant isolation", () => {
         "PATCH /projects/:projectId",
         "DELETE /projects/:projectId",
         "GET /projects/:projectId/workflow",
+        "POST /projects/:projectId/workflow/statuses",
+        "POST /projects/:projectId/workflow/statuses/reorder",
+        "PATCH /projects/:projectId/workflow/transitions",
+        "PATCH /workflow-statuses/:statusId",
+        "DELETE /workflow-statuses/:statusId",
         "GET /projects/:projectId/boards",
         "POST /projects/:projectId/boards",
         "GET /boards/:boardId",
@@ -221,6 +235,24 @@ describe("cross-tenant isolation", () => {
         { statusId: a.project.todo, nextIssueId: b.other.id },
       ],
       ["put issue into B sprint", "post", `${base}/issues/${a.issue.id}/sprint`, { sprintId: b.sprint.id }],
+      [
+        "reorder A workflow with a B status",
+        "post",
+        `${base}/projects/${a.project.id}/workflow/statuses/reorder`,
+        { statusIds: [a.project.todo, a.project.inProgress, a.project.inReview, b.project.done] },
+      ],
+      [
+        "allow a transition into a B status",
+        "patch",
+        `${base}/projects/${a.project.id}/workflow/transitions`,
+        { transitions: [{ fromStatusId: a.project.todo, toStatusId: b.project.done }] },
+      ],
+      [
+        "delete A status moving its issues into a B status",
+        "delete",
+        `${base}/workflow-statuses/${a.project.todo}?moveToStatusId=${b.project.todo}`,
+        {},
+      ],
     ];
 
     for (const [name, method, url, body] of cases) {

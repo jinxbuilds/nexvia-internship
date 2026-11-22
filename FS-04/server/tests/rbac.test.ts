@@ -72,6 +72,7 @@ describe("RBAC over HTTP", () => {
     createProject: ["OWNER", "ADMIN"],
     createBoard: ["OWNER", "ADMIN"],
     createSprint: ["OWNER", "ADMIN"],
+    editWorkflow: ["OWNER", "ADMIN"],
     readAudit: ["OWNER", "ADMIN"],
     renameWorkspace: ["OWNER"],
   };
@@ -92,6 +93,8 @@ describe("RBAC over HTTP", () => {
         createProject: (await agent.post(`${base}/projects`).send({ key: `K${role.slice(0, 3)}`, name: "x" })).status,
         createBoard: (await agent.post(`${base}/projects/${project.id}/boards`).send({ name: "b" })).status,
         createSprint: (await agent.post(`${base}/projects/${project.id}/sprints`).send({ name: "s" })).status,
+        editWorkflow: (await agent.patch(`${base}/workflow-statuses/${project.inReview}`).send({ name: `Review ${role}` }))
+          .status,
         readAudit: (await agent.get(`${base}/audit-log`)).status,
         renameWorkspace: (await agent.patch(base).send({ name: `Rbac ${role}` })).status,
       };

@@ -14,6 +14,7 @@ import type {
   Project,
   Role,
   Sprint,
+  StatusCategory,
   User,
   Workflow,
   Workspace,
@@ -75,6 +76,23 @@ export const projectApi = {
   createBoard: (slug: string, projectId: string, body: { name: string; kind: BoardKind }) =>
     api<Board>(`${w(slug)}/projects/${projectId}/boards`, { method: "POST", body }),
   board: (slug: string, boardId: string) => api<BoardView>(`${w(slug)}/boards/${boardId}`),
+};
+
+// --- workflow editor (OWNER / ADMIN); every call returns the updated workflow ---
+export const workflowApi = {
+  addStatus: (slug: string, projectId: string, body: { name: string; category: StatusCategory }) =>
+    api<Workflow>(`${w(slug)}/projects/${projectId}/workflow/statuses`, { method: "POST", body }),
+  updateStatus: (slug: string, statusId: string, body: { name?: string; category?: StatusCategory }) =>
+    api<Workflow>(`${w(slug)}/workflow-statuses/${statusId}`, { method: "PATCH", body }),
+  reorder: (slug: string, projectId: string, statusIds: string[]) =>
+    api<Workflow>(`${w(slug)}/projects/${projectId}/workflow/statuses/reorder`, { method: "POST", body: { statusIds } }),
+  deleteStatus: (slug: string, statusId: string, moveToStatusId: string | null) =>
+    api<Workflow>(`${w(slug)}/workflow-statuses/${statusId}`, {
+      method: "DELETE",
+      query: moveToStatusId ? { moveToStatusId } : {},
+    }),
+  setTransitions: (slug: string, projectId: string, transitions: { fromStatusId: string; toStatusId: string }[]) =>
+    api<Workflow>(`${w(slug)}/projects/${projectId}/workflow/transitions`, { method: "PATCH", body: { transitions } }),
 };
 
 // --- issues ---

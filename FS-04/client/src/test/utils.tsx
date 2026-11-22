@@ -38,12 +38,13 @@ export function me(overrides: Partial<Me> = {}): Me {
 const ALL_PERMISSIONS: Record<Role, Permission[]> = {
   OWNER: [
     "workspace:read", "workspace:update", "workspace:delete", "member:read", "member:manage",
-    "project:read", "project:write", "board:read", "board:write", "sprint:read", "sprint:write",
+    "project:read", "project:write", "board:read", "board:write", "workflow:write", "sprint:read", "sprint:write",
     "issue:read", "issue:write", "issue:delete", "audit:read",
   ],
   ADMIN: [
     "workspace:read", "member:read", "member:manage", "project:read", "project:write", "board:read",
-    "board:write", "sprint:read", "sprint:write", "issue:read", "issue:write", "issue:delete", "audit:read",
+    "board:write", "workflow:write", "sprint:read", "sprint:write", "issue:read", "issue:write", "issue:delete",
+    "audit:read",
   ],
   MEMBER: ["workspace:read", "member:read", "project:read", "board:read", "sprint:read", "issue:read", "issue:write"],
   VIEWER: ["workspace:read", "member:read", "project:read", "board:read", "sprint:read", "issue:read"],
