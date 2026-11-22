@@ -38,7 +38,7 @@ Rule agreed with the user: **where the brief contradicts itself, choose the more
 | FS-04 attachments | S3 in the same AWS account. |
 | Payments | Stripe in **test mode** only (both projects). |
 | Live classes (FS-03) | LiveKit Cloud, free Build plan, with chat. |
-| Hosting (confirmed) | Frontends on **Vercel**, global (rewrite `/api/*` to the backend so cookies are first-party). Backends, workers and Redis (as a container) on **Azure Container Apps** in region **southeastasia** (Azure for Students credit; allowed regions: eastasia, koreacentral, centralindia, malaysiawest, southeastasia; hybrid: always-on during review window, then scale to zero). Postgres on **Neon** free (never expires) in AWS **ap-southeast-1** (Singapore). AWS S3 in **ap-southeast-1**; CloudFront is global. |
+| Hosting (confirmed) | Frontends on **Vercel**, global (rewrite `/api/*` to the backend so cookies are first-party). Backends, workers and Redis (as a container) on **Azure Container Apps** in region **southeastasia** (Azure for Students credit; allowed regions: eastasia, koreacentral, centralindia, malaysiawest, southeastasia; hybrid: always-on during review window, then scale to zero). Postgres on **Neon** free (never expires) in AWS **ap-southeast-1** (Singapore). AWS S3 in **ap-southeast-2** (Sydney): the AWS account's project policy (SCP) restricts regional services to its home region, so S3 cannot be created in ap-southeast-1. CloudFront and IAM are global and allowed. Everything else stays in southeastasia / ap-southeast-1. |
 
 ## Tech stack (both projects)
 
