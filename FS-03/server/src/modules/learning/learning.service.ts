@@ -2,6 +2,7 @@ import { assertLearner, loadLessonForViewer, resolveCourseViewer } from "../../l
 import { conflict, notFound } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
 import { courseProgress, markLessonComplete } from "../../lib/progress.js";
+import { storage } from "../../storage/index.js";
 import type { AuthUser } from "../../types/express.js";
 
 /** The student's courses with their completion percentage. */
@@ -103,14 +104,20 @@ export async function coursePlayer(courseId: string, user: AuthUser) {
 export async function lesson(lessonId: string, user: AuthUser) {
   const { lesson, course, viewer } = await loadLessonForViewer(lessonId, user);
   const [video, quiz, progress] = await Promise.all([
-    prisma.videoAsset.findUnique({ where: { lessonId }, select: { status: true, mimeType: true } }),
+    prisma.videoAsset.findUnique({
+      where: { lessonId },
+      select: { id: true, lessonId: true, driver: true, storageKey: true, sizeBytes: true, status: true, mimeType: true },
+    }),
     prisma.quiz.findUnique({ where: { lessonId }, select: { id: true, passingScore: true, _count: { select: { questions: true } } } }),
     prisma.lessonProgress.findUnique({
       where: { userId_lessonId: { userId: user.id, lessonId } },
       select: { completedAt: true, videoPositionSeconds: true },
     }),
   ]);
-  const playable = video && (video.status === "UPLOADED" || video.status === "READY");
+  // Same rule as playableVideo: only uploaded files written by the active storage driver can be played.
+  const playable = video && (video.status === "UPLOADED" || video.status === "READY") && video.driver === storage.driver;
+  // Signed only after loadLessonForViewer has confirmed access (enrolled student, owner or admin).
+  const signed = playable ? storage.playbackUrl(video) : null;
 
   return {
     id: lesson.id,
@@ -127,7 +134,8 @@ export async function lesson(lessonId: string, user: AuthUser) {
         ? {
             status: video?.status ?? null,
             mimeType: video?.mimeType ?? null,
-            streamUrl: playable ? `/api/lessons/${lesson.id}/video` : null,
+            streamUrl: signed?.url ?? (playable ? `/api/lessons/${lesson.id}/video` : null),
+            streamExpiresAt: signed?.expiresAt.toISOString() ?? null,
           }
         : null,
     quiz: quiz ? { id: quiz.id, passingScore: quiz.passingScore, questionCount: quiz._count.questions } : null,

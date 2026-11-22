@@ -59,7 +59,9 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 
 /**
  * Sends a file with XMLHttpRequest, because fetch cannot report upload progress.
- * Resolves with the parsed JSON response.
+ * The target is either the API (a relative path, sent with the session cookie) or
+ * a presigned storage URL (absolute, sent without cookies). Resolves with the parsed
+ * JSON response, or null when the response has no JSON body (as from S3).
  */
 export function uploadFile<T>(
   target: { method: string; url: string; headers: Record<string, string> },
@@ -69,8 +71,9 @@ export function uploadFile<T>(
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    const toApi = target.url.startsWith("/");
     xhr.open(target.method, apiUrl(target.url));
-    xhr.withCredentials = true;
+    xhr.withCredentials = toApi;
     for (const [name, value] of Object.entries(target.headers)) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(e.loaded / e.total);
@@ -87,7 +90,12 @@ export function uploadFile<T>(
         return;
       }
       const error = (body as { error?: { code?: string; message?: string } } | null)?.error;
-      reject(new ApiError(xhr.status, error?.code ?? "HTTP_ERROR", error?.message ?? "Upload failed"));
+      if (error || toApi) {
+        reject(new ApiError(xhr.status, error?.code ?? "HTTP_ERROR", error?.message ?? "Upload failed"));
+        return;
+      }
+      // Storage answers with XML; a refusal usually means the upload link expired or the file changed.
+      reject(new ApiError(xhr.status, "STORAGE_REFUSED", "Storage refused the file. Please try the upload again."));
     };
     xhr.onerror = () => reject(new ApiError(0, "NETWORK_ERROR", "Upload failed: the connection was interrupted"));
     xhr.onabort = () => reject(new DOMException("Upload cancelled", "AbortError"));

@@ -45,7 +45,9 @@ describe("lesson access", () => {
     const text = await student.agent.get(`/api/lessons/${lessons.text}`);
     expect(text.body).toMatchObject({ type: "TEXT", textContent: "Lesson body.", viewer: "ENROLLED" });
     const video = await student.agent.get(`/api/lessons/${lessons.video}`);
-    expect(video.body.video).toEqual({ status: "UPLOADED", mimeType: "video/mp4", streamUrl: `/api/lessons/${lessons.video}/video` });
+    expect(video.body.video).toEqual({ status: "UPLOADED", mimeType: "video/mp4", streamUrl: `/api/lessons/${lessons.video}/video`,
+      streamExpiresAt: null,
+    });
   });
 
   it("allows the course's instructor and admins, without recording progress", async () => {

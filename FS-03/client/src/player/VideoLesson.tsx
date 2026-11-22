@@ -14,6 +14,13 @@ export function VideoLesson({ lesson, isLearner }: { lesson: LessonContent; isLe
   const [initialPosition] = useState(lesson.progress.videoPositionSeconds);
   const [saveError, setSaveError] = useState(false);
   const [playbackError, setPlaybackError] = useState(false);
+  // Captured once: a refetch of the lesson (e.g. on window focus) signs a new URL, and swapping
+  // it in would restart the video. A new URL is only fetched when the current one has expired.
+  const [source, setSource] = useState(() => ({
+    url: lesson.video?.streamUrl ?? null,
+    expiresAt: lesson.video?.streamExpiresAt ? Date.parse(lesson.video.streamExpiresAt) : null,
+  }));
+  const renewedRef = useRef(false);
 
   const save = useCallback(
     (positionSeconds: number) => {
@@ -34,7 +41,41 @@ export function VideoLesson({ lesson, isLearner }: { lesson: LessonContent; isLe
 
   useVideoResume(videoRef, { initialPosition, save, enabled: isLearner });
 
-  const streamUrl = lesson.video?.streamUrl;
+  /**
+   * A signed CloudFront URL is refused once it expires, which shows up as a media error
+   * on the next request (for example a seek). Fetch a fresh URL once and continue at the
+   * same position; any other error is shown to the user.
+   */
+  const onError = () => {
+    const video = videoRef.current;
+    const expired = source.expiresAt !== null && Date.now() >= source.expiresAt - 30_000;
+    if (!video || !expired || renewedRef.current) {
+      setPlaybackError(true);
+      return;
+    }
+    renewedRef.current = true;
+    const position = video.currentTime;
+    const wasPlaying = !video.paused;
+    learn
+      .lesson(lesson.id)
+      .then((fresh) => {
+        const url = fresh.video?.streamUrl;
+        if (!url) throw new Error("no stream URL");
+        video.addEventListener(
+          "loadedmetadata",
+          () => {
+            video.currentTime = position;
+            if (wasPlaying) void video.play().catch(() => undefined);
+            renewedRef.current = false;
+          },
+          { once: true },
+        );
+        setSource({ url, expiresAt: fresh.video?.streamExpiresAt ? Date.parse(fresh.video.streamExpiresAt) : null });
+      })
+      .catch(() => setPlaybackError(true));
+  };
+
+  const streamUrl = source.url;
   if (!streamUrl) {
     return <Alert tone="warning">This video is not available yet. The instructor has not uploaded it.</Alert>;
   }
@@ -49,7 +90,7 @@ export function VideoLesson({ lesson, isLearner }: { lesson: LessonContent; isLe
           preload="metadata"
           playsInline
           className="aspect-video w-full"
-          onError={() => setPlaybackError(true)}
+          onError={onError}
           data-testid="lesson-video"
         >
           Your browser cannot play this video.

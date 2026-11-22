@@ -1,12 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, rename, rm, rmdir, stat } from "node:fs/promises";
+import { mkdir, open, rename, rm, rmdir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import type { ByteRange, StorageService, UploadTarget } from "./storage.js";
+import type { ByteRange, StorageService, StoredAsset, UploadTarget } from "./storage.js";
 
-/** Stores objects as files below `rootDir` (git-ignored `uploads/` by default). */
+/**
+ * Stores objects as files below `rootDir` (git-ignored `uploads/` by default).
+ * The API itself receives the upload (`save`) and serves playback (`read`).
+ */
 export class LocalDiskStorage implements StorageService {
   readonly driver = "LOCAL" as const;
 
@@ -21,12 +24,17 @@ export class LocalDiskStorage implements StorageService {
     return resolved;
   }
 
-  uploadTarget(asset: { id: string; mimeType: string }): UploadTarget {
+  async uploadTarget(asset: StoredAsset): Promise<UploadTarget> {
     return {
       method: "PUT",
       url: `/api/instructor/videos/${asset.id}/content`,
       headers: { "Content-Type": asset.mimeType },
+      completeUrl: null,
     };
+  }
+
+  playbackUrl(): null {
+    return null;
   }
 
   async save(key: string, source: Readable): Promise<{ sizeBytes: number }> {
@@ -56,6 +64,17 @@ export class LocalDiskStorage implements StorageService {
     }
   }
 
+  async readHead(key: string, length: number): Promise<Buffer> {
+    const handle = await open(this.pathFor(key), "r");
+    try {
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, 0);
+      return buffer.subarray(0, bytesRead);
+    } finally {
+      await handle.close();
+    }
+  }
+
   read(key: string, range?: ByteRange): Readable {
     return createReadStream(this.pathFor(key), range ? { start: range.start, end: range.end } : undefined);
   }
@@ -63,7 +82,10 @@ export class LocalDiskStorage implements StorageService {
   async delete(key: string): Promise<void> {
     const filePath = this.pathFor(key);
     await rm(filePath, { force: true });
-    // Tidy up the per-lesson folder once it is empty; keep it if anything remains.
-    await rmdir(path.dirname(filePath)).catch(() => undefined);
+    // Tidy up the asset and lesson folders once they are empty; rmdir fails (and is ignored) if anything remains.
+    const root = path.resolve(this.rootDir);
+    for (let dir = path.dirname(filePath); dir !== root && dir.startsWith(root + path.sep); dir = path.dirname(dir)) {
+      if (!(await rmdir(dir).then(() => true, () => false))) break;
+    }
   }
 }

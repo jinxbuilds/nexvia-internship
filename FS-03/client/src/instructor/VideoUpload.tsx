@@ -30,7 +30,12 @@ function probeDuration(file: File): Promise<number | null> {
   });
 }
 
-type State = { phase: "idle" } | { phase: "uploading"; fileName: string; progress: number } | { phase: "done"; fileName: string } | { phase: "error"; message: string };
+type State =
+  | { phase: "idle" }
+  | { phase: "uploading"; fileName: string; progress: number }
+  | { phase: "verifying"; fileName: string }
+  | { phase: "done"; fileName: string }
+  | { phase: "error"; message: string };
 
 export function VideoUpload({ lesson, locked, onUploaded }: { lesson: TreeLesson; locked: boolean; onUploaded: () => Promise<unknown> }) {
   const [state, setState] = useState<State>({ phase: "idle" });
@@ -51,7 +56,13 @@ export function VideoUpload({ lesson, locked, onUploaded }: { lesson: TreeLesson
     setState({ phase: "uploading", fileName: file.name, progress: 0 });
     try {
       const duration = await probeDuration(file);
-      await instructor.uploadVideo(lesson.id, file, (progress) => setState({ phase: "uploading", fileName: file.name, progress }), controller.signal);
+      await instructor.uploadVideo(
+        lesson.id,
+        file,
+        (progress) => setState({ phase: "uploading", fileName: file.name, progress }),
+        controller.signal,
+        () => setState({ phase: "verifying", fileName: file.name }),
+      );
       if (duration && lesson.durationSeconds == null) await instructor.updateLesson(lesson.id, { durationSeconds: duration });
       setState({ phase: "done", fileName: file.name });
       await onUploaded();
@@ -90,10 +101,11 @@ export function VideoUpload({ lesson, locked, onUploaded }: { lesson: TreeLesson
           </div>
         </div>
       )}
+      {state.phase === "verifying" && <p className="text-sm text-slate-600">Checking {state.fileName}…</p>}
       {state.phase === "done" && <Alert tone="success">{state.fileName} uploaded.</Alert>}
       {state.phase === "error" && <Alert tone="error">Upload failed: {state.message}</Alert>}
 
-      {!locked && state.phase !== "uploading" && (
+      {!locked && state.phase !== "uploading" && state.phase !== "verifying" && (
         <>
           <input ref={inputRef} type="file" accept={ACCEPTED.join(",")} className="sr-only" onChange={onFile} aria-label="Video file" />
           <Button variant="secondary" onClick={() => inputRef.current?.click()}>

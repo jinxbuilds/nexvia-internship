@@ -100,7 +100,8 @@ export interface LessonContent {
   section: { id: string; title: string };
   course: { id: string; slug: string; title: string };
   viewer: ViewerKind;
-  video: { status: VideoStatus | null; mimeType: string | null; streamUrl: string | null } | null;
+  /** streamUrl is an API path (local storage) or a short-lived CloudFront URL that expires at streamExpiresAt. */
+  video: { status: VideoStatus | null; mimeType: string | null; streamUrl: string | null; streamExpiresAt: string | null } | null;
   quiz: { id: string; passingScore: number; questionCount: number } | null;
   progress: { completedAt: string | null; videoPositionSeconds: number };
 }
@@ -213,7 +214,8 @@ export interface InstructorQuiz {
 
 export interface UploadTicket {
   asset: VideoAssetInfo;
-  upload: { method: string; url: string; headers: Record<string, string> };
+  /** completeUrl: POST here after the bytes are sent (direct-to-storage uploads); null when the PUT goes to the API. */
+  upload: { method: string; url: string; headers: Record<string, string>; completeUrl: string | null };
 }
 
 export interface ReviewQueueRow {

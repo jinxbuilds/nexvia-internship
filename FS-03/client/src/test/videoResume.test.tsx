@@ -188,9 +188,46 @@ describe("VideoLesson (API)", () => {
     expect(saved).toEqual([]);
   });
 
+  it("plays a signed URL as-is and fetches a fresh one once it has expired, keeping the position", async () => {
+    progressApi();
+    const expired = "https://media.example.test/videos/l-video/a/original.mp4?Policy=old&Signature=old&Key-Pair-Id=K";
+    const fresh = "https://media.example.test/videos/l-video/a/original.mp4?Policy=new&Signature=new&Key-Pair-Id=K";
+    server.use(
+      http.get("/api/lessons/l-video", () =>
+        HttpResponse.json(
+          videoLesson({ video: { status: "UPLOADED", mimeType: "video/mp4", streamUrl: fresh, streamExpiresAt: new Date(Date.now() + 1_800_000).toISOString() } }),
+        ),
+      ),
+    );
+    const { video } = renderVideo(
+      videoLesson({ video: { status: "UPLOADED", mimeType: "video/mp4", streamUrl: expired, streamExpiresAt: new Date(Date.now() - 1000).toISOString() } }),
+      false,
+    );
+    expect(video.getAttribute("src")).toBe(expired);
+
+    video.currentTime = 33;
+    fireEvent(video, new Event("error"));
+    await waitFor(() => expect(video.getAttribute("src")).toBe(fresh));
+    fireEvent(video, new Event("loadedmetadata"));
+    expect(video.currentTime).toBe(33);
+    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
+  });
+
+  it("reports a playback error when the URL has not expired", () => {
+    progressApi();
+    const { video } = renderVideo(
+      videoLesson({
+        video: { status: "UPLOADED", mimeType: "video/mp4", streamUrl: "https://media.example.test/x", streamExpiresAt: new Date(Date.now() + 1_800_000).toISOString() },
+      }),
+      false,
+    );
+    fireEvent(video, new Event("error"));
+    expect(screen.getByText(/could not be loaded/)).toBeInTheDocument();
+  });
+
   it("explains when the instructor has not uploaded the video yet", () => {
     progressApi();
-    renderVideo(videoLesson({ video: { status: null, mimeType: null, streamUrl: null } }));
+    renderVideo(videoLesson({ video: { status: null, mimeType: null, streamUrl: null, streamExpiresAt: null } }));
     expect(screen.getByText(/has not uploaded it/)).toBeInTheDocument();
   });
 });

@@ -72,7 +72,7 @@ describe("video upload", () => {
         return HttpResponse.json(
           {
             asset: { id: "a-1", status: "AWAITING_UPLOAD", mimeType: "video/mp4", sizeBytes: 2048, originalName: "clip.mp4", uploadedAt: null },
-            upload: { method: "PUT", url: "/api/instructor/videos/a-1/content", headers: { "Content-Type": "video/mp4" } },
+            upload: { method: "PUT", url: "/api/instructor/videos/a-1/content", headers: { "Content-Type": "video/mp4" }, completeUrl: null },
           },
           { status: 201 },
         );
@@ -111,7 +111,7 @@ describe("video upload", () => {
         HttpResponse.json(
           {
             asset: { id: "a-2", status: "AWAITING_UPLOAD", mimeType: "video/mp4", sizeBytes: 10, originalName: "fake.mp4", uploadedAt: null },
-            upload: { method: "PUT", url: "/api/instructor/videos/a-2/content", headers: { "Content-Type": "video/mp4" } },
+            upload: { method: "PUT", url: "/api/instructor/videos/a-2/content", headers: { "Content-Type": "video/mp4" }, completeUrl: null },
           },
           { status: 201 },
         ),
@@ -124,6 +124,74 @@ describe("video upload", () => {
     await waitFor(() => expect(FakeXhr.last).not.toBeNull());
     await act(async () => FakeXhr.last!.respond(415, { error: { code: "UNSUPPORTED_MEDIA_TYPE", message: "The file is not an MP4 or WebM video" } }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Upload failed: The file is not an MP4 or WebM video");
+  });
+
+  it("uploads straight to storage without cookies, then asks the API to verify the file", async () => {
+    const presigned = "https://bucket.s3.ap-southeast-1.amazonaws.com/videos/l-video/a-3/original.mp4?X-Amz-Signature=abc";
+    let completed = 0;
+    server.use(
+      http.post("/api/instructor/lessons/l-video/video", () =>
+        HttpResponse.json(
+          {
+            asset: { id: "a-3", status: "AWAITING_UPLOAD", mimeType: "video/mp4", sizeBytes: 2048, originalName: "clip.mp4", uploadedAt: null },
+            upload: { method: "PUT", url: presigned, headers: { "Content-Type": "video/mp4" }, completeUrl: "/api/instructor/videos/a-3/complete" },
+          },
+          { status: 201 },
+        ),
+      ),
+      http.post("/api/instructor/videos/a-3/complete", () => {
+        completed += 1;
+        return HttpResponse.json({ id: "a-3", status: "UPLOADED", mimeType: "video/mp4", sizeBytes: 2048, originalName: "clip.mp4", uploadedAt: "2026-11-22T10:00:00.000Z" });
+      }),
+    );
+    const onUploaded = vi.fn(async () => undefined);
+    const user = userEvent.setup();
+    render(<VideoUpload lesson={lesson} locked={false} onUploaded={onUploaded} />);
+    const file = new File([new Uint8Array(2048)], "clip.mp4", { type: "video/mp4" });
+    await user.upload(screen.getByLabelText("Video file"), file);
+
+    await waitFor(() => expect(FakeXhr.last?.body).toBe(file));
+    const xhr = FakeXhr.last!;
+    expect(xhr.url).toBe(presigned);
+    expect(xhr.withCredentials).toBe(false);
+    act(() => xhr.progress(1024, 2048));
+    expect(screen.getByRole("progressbar", { name: "Upload progress" })).toHaveAttribute("aria-valuenow", "50");
+    expect(completed).toBe(0);
+
+    // S3 answers a successful PUT with an empty body.
+    await act(async () => {
+      xhr.status = 200;
+      xhr.responseText = "";
+      xhr.onload?.();
+    });
+    expect(await screen.findByText("clip.mp4 uploaded.")).toBeInTheDocument();
+    expect(completed).toBe(1);
+    expect(onUploaded).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains a refusal from storage", async () => {
+    server.use(
+      http.post("/api/instructor/lessons/l-video/video", () =>
+        HttpResponse.json(
+          {
+            asset: { id: "a-4", status: "AWAITING_UPLOAD", mimeType: "video/mp4", sizeBytes: 10, originalName: "clip.mp4", uploadedAt: null },
+            upload: { method: "PUT", url: "https://bucket.s3.amazonaws.com/k?sig", headers: { "Content-Type": "video/mp4" }, completeUrl: "/api/instructor/videos/a-4/complete" },
+          },
+          { status: 201 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    render(<VideoUpload lesson={lesson} locked={false} onUploaded={vi.fn(async () => undefined)} />);
+    await user.upload(screen.getByLabelText("Video file"), new File(["0123456789"], "clip.mp4", { type: "video/mp4" }));
+    await waitFor(() => expect(FakeXhr.last).not.toBeNull());
+    await act(async () => {
+      const xhr = FakeXhr.last!;
+      xhr.status = 403;
+      xhr.responseText = "<Error><Code>AccessDenied</Code></Error>";
+      xhr.onload?.();
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Storage refused the file. Please try the upload again.");
   });
 
   it("refuses files that are not MP4 or WebM before contacting the server", async () => {

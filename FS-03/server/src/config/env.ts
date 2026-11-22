@@ -27,6 +27,35 @@ const envSchema = z.object({
     .transform((dir) => path.resolve(serverRoot, dir)),
   // VideoAsset.sizeBytes is a 32-bit integer column.
   MAX_VIDEO_BYTES: z.coerce.number().int().positive().max(2_147_483_647).default(500 * 1024 * 1024),
+
+  // Video storage driver: "local" (disk, the default for development and tests) or "s3"
+  // (private S3 bucket, direct browser uploads, playback through CloudFront signed URLs).
+  STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
+  S3_BUCKET: z.string().min(1).optional(),
+  S3_REGION: z.string().min(1).optional(),
+  // Read by the AWS SDK's default credential chain; listed here so a missing value fails at start-up.
+  AWS_ACCESS_KEY_ID: z.string().min(1).optional(),
+  AWS_SECRET_ACCESS_KEY: z.string().min(1).optional(),
+  CLOUDFRONT_DOMAIN: z.string().min(1).optional(),
+  CLOUDFRONT_KEY_PAIR_ID: z.string().min(1).optional(),
+  // PEM private key of the CloudFront key group's public key, base64-encoded onto one line.
+  CLOUDFRONT_PRIVATE_KEY_BASE64: z.string().min(1).optional(),
+  S3_UPLOAD_URL_TTL_SECONDS: z.coerce.number().int().positive().max(7 * 24 * 3600).default(900),
+  CLOUDFRONT_URL_TTL_SECONDS: z.coerce.number().int().positive().default(1800),
+}).superRefine((value, ctx) => {
+  if (value.STORAGE_DRIVER !== "s3") return;
+  const required = [
+    "S3_BUCKET",
+    "S3_REGION",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "CLOUDFRONT_DOMAIN",
+    "CLOUDFRONT_KEY_PAIR_ID",
+    "CLOUDFRONT_PRIVATE_KEY_BASE64",
+  ] as const;
+  for (const key of required) {
+    if (!value[key]) ctx.addIssue({ code: "custom", path: [key], message: "required when STORAGE_DRIVER=s3" });
+  }
 });
 
 const parsed = envSchema.safeParse(process.env);

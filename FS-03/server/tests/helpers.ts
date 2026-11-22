@@ -140,16 +140,32 @@ export function fakeMp4(size = 4096): Buffer {
   return buf;
 }
 
+/** Stands in for the browser's PUT to an external storage URL (S3 driver tests set this). */
+type DirectUploader = (target: { url: string; headers: Record<string, string> }, file: Buffer) => Promise<void>;
+let directUploader: DirectUploader | null = null;
+export function setDirectUploader(uploader: DirectUploader | null) {
+  directUploader = uploader;
+}
+
+/**
+ * Uploads a video the way the client does: register, send the bytes to the returned
+ * target, then confirm via `completeUrl` when the driver has one (S3).
+ */
 export async function uploadVideo(instructor: TestUser, lessonId: string, file = fakeMp4()) {
   const created = await instructor.agent
     .post(`/api/instructor/lessons/${lessonId}/video`)
     .send({ fileName: "intro.mp4", mimeType: "video/mp4", sizeBytes: file.length });
   expect(created.status).toBe(201);
-  const put = await instructor.agent
-    .put(created.body.upload.url)
-    .set("Content-Type", "video/mp4")
-    .send(file);
-  expect(put.status).toBe(200);
+  const { upload } = created.body;
+  if (upload.completeUrl) {
+    if (!directUploader) throw new Error("This storage driver needs setDirectUploader()");
+    await directUploader(upload, file);
+    const done = await instructor.agent.post(upload.completeUrl);
+    expect(done.status).toBe(200);
+  } else {
+    const put = await instructor.agent.put(upload.url).set("Content-Type", "video/mp4").send(file);
+    expect(put.status).toBe(200);
+  }
   return { assetId: created.body.asset.id as string, file };
 }
 
