@@ -45,8 +45,8 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 
 | Feature | Status |
 |---|---|
-| S3 storage driver: presigned direct browser upload + confirm step (`STORAGE_DRIVER=s3`) | Completed and tested (local API against the real bucket; production still on the local driver) |
-| CloudFront signed playback (custom policy, per-asset wildcard) | Completed and tested locally against distribution `EDSLWHJHRIX52` (play, seek, 206, tampered/expired/unsigned 403); production still on the local driver |
+| S3 storage driver: presigned direct browser upload + confirm step (`STORAGE_DRIVER=s3`) | Completed and tested (local and production, 2026-11-23) |
+| S3 storage + CloudFront delivery: CloudFront signed playback (custom policy, per-asset wildcard), distribution `EDSLWHJHRIX52` | Completed and tested (local and production, 2026-11-23) |
 | Stale upload clean-up (`AWAITING_UPLOAD` older than 24 h, hourly) + S3 lifecycle rule (abort incomplete multipart uploads after 1 day) | Completed and tested |
 | BullMQ `transcode` job: FFmpeg → HLS 360p/720p, VideoAsset PROCESSING → READY / FAILED, hls.js playback | Planned |
 | Stripe Checkout (test mode) → webhook creates Payment + Enrollment idempotently; platform fee / instructor share | Planned |
@@ -84,11 +84,11 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 
 ## Known limitations (P0)
 
-- **Production video files still live on the container's disk; uploads are lost on restart; replicas are capped at 1.** The S3 driver is built and tested against the real bucket, but production stays on the local driver until the CloudFront distribution exists (pending AWS account verification). Each replica has its own disk, so `ca-fs03-api` runs with max 1 replica; go back to max 2 once videos move to S3. The production seed therefore ran without `SEED_VIDEO_PATH`: seeded courses have text and quiz lessons only, and no video rows point at missing files. In the local prod compose stack uploads are kept in the `uploads` named volume.
+- **Seeded production courses have no video.** The production seed ran without `SEED_VIDEO_PATH` (the seed only attaches a video with the local driver), so seeded courses have text and quiz lessons only. Videos uploaded by instructors go to S3 and play through CloudFront. In the local prod compose stack (local driver) uploads are kept in the `uploads` named volume.
 - **`npm audit`:** 3 high-severity findings, one chain: `prisma` CLI → `@prisma/config` → `effect` (ReDoS in `Schema.TemplateLiteral`). `prisma` is a production dependency because the image runs `prisma migrate deploy` on start, so the package ships in the runtime image. The API process never loads it; only the migrate step does, and only on our own config and schema. `audit fix --force` would downgrade to Prisma 6, so it was not applied. Re-check on the next Prisma 7 patch release.
 - **Runtime image size (974 MB):** about 250 MB is the Prisma CLI and its dependencies (needed for migrate-on-start), and about 180 MB is FFmpeg and its libraries. Migrations could move to a separate job image if size matters.
 - **`vercel.json` hardcodes the backend host** (`ca-fs03-api.salmonsea-d02a89f1...`). A static `vercel.json` cannot read environment variables in rewrites. `vercel.ts` was not used: its docs do not mark it generally available, its helpers need the extra `@vercel/config` package, and environment variables in rewrite destinations are not documented. If the Container App is recreated under another name or environment, update the host (see "Deployment").
-- Video is served as the original uploaded file from the API (no HLS, no CDN). Duration is entered by the instructor (no probing without FFmpeg).
+- Video is served as the original uploaded MP4 through CloudFront (no HLS yet; the `transcode` job is P1). Duration is entered by the instructor (no probing without FFmpeg).
 - Paid courses cannot be enrolled in yet (402).
 - Lesson durations in the seed are made up, so they do not match the 60 s sample clip.
 - The client bundle is about 720 kB in one chunk (Vite warns); route-level code splitting is not done yet.
@@ -124,17 +124,17 @@ Production stack, set up 2026-11-21, alongside FS-04 in the same Azure resource 
 | Frontend | Vercel project `nexvia-fs03` (Hobby), root directory `FS-03/client`, Vite preset, no environment variables | https://nexvia-fs03.vercel.app |
 | API proxy | `FS-03/client/vercel.json` rewrites `/api/*` to the API host, so the session cookie stays first-party | — |
 | Azure | Azure for Students, resource group `rg-nexvia`, Container Apps environment `cae-nexvia` (shared with FS-04, Consumption profile) | region **southeastasia** |
-| API | Container App `ca-fs03-api`, external ingress → port 4100, 0.5 vCPU / 1 GiB, **min 1 / max 1** replica | https://ca-fs03-api.salmonsea-d02a89f1.southeastasia.azurecontainerapps.io |
-| Image | `ghcr.io/jinxbuilds/nexvia-fs03-api:<git sha>`, public package | first deployed tag `c6f9f6ce0596cf7ba085c6b17d1e112cdcc53699` |
+| API | Container App `ca-fs03-api`, external ingress → port 4100, 0.5 vCPU / 1 GiB, **min 1 / max 2** replicas | https://ca-fs03-api.salmonsea-d02a89f1.southeastasia.azurecontainerapps.io |
+| Image | `ghcr.io/jinxbuilds/nexvia-fs03-api:<git sha>`, public package | first deployed tag `c6f9f6ce0596cf7ba085c6b17d1e112cdcc53699`; current `5b6c7738ec1f84015214c26e3e63d8d14f8b89b1` (2026-11-23) |
 | Database | Neon free, AWS **ap-southeast-1**, its own Neon endpoint (separate from FS-04), database `neondb` | pooled URL for the API, direct URL for migrations and the seed |
-| Video storage | Local disk in the container, `UPLOADS_DIR=/data/uploads` (ephemeral) | S3 bucket created; switch-over waits for CloudFront (see "AWS media storage") |
+| Video storage | S3 bucket `nexvia-fs03-media-24d0f3` (ap-southeast-2), delivered through CloudFront `d2wcw2jviskyq2.cloudfront.net` with signed URLs (`STORAGE_DRIVER=s3`, since 2026-11-23) | see "AWS media storage" |
 | Budget | shared `budget-nexvia-20` ($20/month) | subscription scope |
 
 **Container App configuration**
-- Secrets: `database-url`, `direct-database-url`, `jwt-secret`.
-- Environment variables: `NODE_ENV=production`, `PORT=4100`, `TRUST_PROXY_HOPS=2`, `UPLOADS_DIR=/data/uploads`, `DATABASE_URL` (secretref `database-url`, pooled), `DIRECT_DATABASE_URL` (secretref `direct-database-url`), `JWT_SECRET` (secretref `jwt-secret`, newly generated for production). `MAX_VIDEO_BYTES` uses its default (500 MB).
+- Secrets: `database-url`, `direct-database-url`, `jwt-secret`, `aws-access-key-id`, `aws-secret-access-key`, `cloudfront-private-key-base64`.
+- Environment variables: `NODE_ENV=production`, `PORT=4100`, `TRUST_PROXY_HOPS=2`, `UPLOADS_DIR=/data/uploads`, `DATABASE_URL` (secretref `database-url`, pooled), `DIRECT_DATABASE_URL` (secretref `direct-database-url`), `JWT_SECRET` (secretref `jwt-secret`, newly generated for production); since 2026-11-23 also `STORAGE_DRIVER=s3`, `S3_BUCKET`, `S3_REGION`, `CLOUDFRONT_DOMAIN`, `CLOUDFRONT_KEY_PAIR_ID`, `AWS_ACCESS_KEY_ID` (secretref `aws-access-key-id`), `AWS_SECRET_ACCESS_KEY` (secretref `aws-secret-access-key`), `CLOUDFRONT_PRIVATE_KEY_BASE64` (secretref `cloudfront-private-key-base64`). `MAX_VIDEO_BYTES` uses its default (500 MB). `UPLOADS_DIR` is unused by the S3 driver and was left in place.
 - Probes, the same as FS-04: **startup** HTTP `GET /api/health` (5 s period, up to 30 failures for a Neon cold start); **liveness** TCP 4100 every 30 s; **readiness** TCP 4100 every 10 s. Liveness and readiness do not touch the database, so Neon free can suspend when idle.
-- Replicas: **max 1**, because video files are on the replica's own disk (see "Known limitations"). Go back to max 2 after the S3 driver.
+- Replicas: **min 1 / max 2** (was max 1 while videos lived on the replica's own disk; raised on 2026-11-23 with the S3 switch).
 - Created with `az containerapp create --yaml`, from a file generated out of `ca-fs04-api`'s exported configuration. The file held secret values and was deleted right after.
 - Start-up: `docker-entrypoint.sh` runs `prisma migrate deploy` over `DIRECT_DATABASE_URL`, then starts the API. The first start applied `20261121042332_init`.
 
@@ -176,17 +176,15 @@ Result: 11 accounts (1 admin, 2 instructors, 8 students) and 7 courses: 4 publis
 | CloudFront distribution | `EDSLWHJHRIX52`, **`d2wcw2jviskyq2.cloudfront.net`** (created 2026-11-23, after AWS Support verified the account) | Origin = the bucket's regional domain with the OAC; viewer protocol redirect-to-https; GET/HEAD/OPTIONS; managed `CachingOptimized`; the CORS response headers policy; trusted key group `nexvia-fs03-media-keys`; PriceClass_200; http2and3; IPv6. No default root object and no alternate domain |
 | Bucket policy | `AllowCloudFrontReadViaOAC` | `s3:GetObject` on `nexvia-fs03-media-24d0f3/*` for principal `cloudfront.amazonaws.com` only, condition `AWS:SourceArn` = `arn:aws:cloudfront::<account-id>:distribution/EDSLWHJHRIX52`. Policy status: not public |
 
-Remaining step: deploy with `STORAGE_DRIVER=s3` and max 2 replicas.
+Deployed to production on 2026-11-23 (`STORAGE_DRIVER=s3`, max 2 replicas).
 
 **S3 driver environment variables (names only):** `STORAGE_DRIVER`, `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `CLOUDFRONT_DOMAIN`, `CLOUDFRONT_KEY_PAIR_ID`, `CLOUDFRONT_PRIVATE_KEY_BASE64`, and the optional `S3_UPLOAD_URL_TTL_SECONDS` (900) and `CLOUDFRONT_URL_TTL_SECONDS` (1800). All seven required values are in `.env.production.local` (`CLOUDFRONT_DOMAIN` added 2026-11-23).
 
 **Not deployed (yet)**
 - Redis and the BullMQ workers (transcoding, certificates): **Planned** (P1).
-- S3 + CloudFront video delivery: code, bucket and distribution ready and tested locally; production not switched yet. Until the switch, uploaded videos are lost whenever the container restarts or a new revision is deployed.
 
 **Operational notes**
 - `az` from Git Bash: set `MSYS_NO_PATHCONV=1`.
-- A new revision (for example a new image tag) starts with an empty `/data/uploads`.
 
 ---
 
@@ -318,3 +316,16 @@ Ported from the FS-04 deployment fixes.
   - Clean-up: the course was deleted through the API (the builder's Delete button uses a native confirm dialog that the automated browser dismisses) → 204; the bucket is empty again. The test instructor and student accounts remain in the dev database.
 - Server tests: 80 passing.
 - Status: CloudFront delivery **Completed and tested** locally; production switch-over next.
+
+### 2026-11-23 — Production switch to S3 + CloudFront
+
+- Image `ghcr.io/jinxbuilds/nexvia-fs03-api:5b6c7738ec1f84015214c26e3e63d8d14f8b89b1` built locally and pushed by the user (this machine's Docker had no stored ghcr login). Checked anonymously before deploying: an anonymous registry token fetched the manifest (200), and the ghcr digest equals the local build (`sha256:3948912f…`).
+- `ca-fs03-api`: added the three secrets and the S3/CloudFront variables, `STORAGE_DRIVER=s3`, image `5b6c773…`, max replicas 1 → 2. A script read the values from `.env.production.local` and printed none of them. Revision `ca-fs03-api--0000001` became Healthy with 100 % traffic; `/api/health` → ok.
+- `main` fast-forwarded to `5b6c773` and pushed; Vercel rebuilt `nexvia-fs03` with the direct-to-S3 upload client.
+- **Production end-to-end check (through `https://nexvia-fs03.vercel.app`), Completed and tested.**
+  - Upload: a script registered a test instructor (`e2e.s3.instructor.*@example.test`), created a draft course, section and video lesson, and uploaded the 10 MB sample with the same calls the course builder makes, sending `Origin: https://nexvia-fs03.vercel.app`: presign 201; PUT straight to `nexvia-fs03-media-24d0f3.s3.ap-southeast-2.amazonaws.com` 200 in 4.0 s with `Access-Control-Allow-Origin: https://nexvia-fs03.vercel.app`; complete 200 `UPLOADED`. The upload was scripted rather than clicked, so that no password was typed into the production site from the automated browser.
+  - Scripted checks, **13/13 passed** (the same set as the local test): signed CloudFront URL + `streamExpiresAt`; 206 with `Content-Range: bytes 0-1023/10058063` and a mid-file range, `Access-Control-Allow-Origin: https://nexvia-fs03.vercel.app`; tampered signature 403; unsigned URL 403 `MissingKey`; anonymous S3 GET of the real object 403; 1-second URL 206 at once and 403 after expiry; `/video` 302 for the owner; a non-enrolled student 404 with no URL.
+  - Browser, on the `https://nexvia-fs03.vercel.app` origin: a `<video crossorigin="anonymous">` with a fresh signed URL played, seeked to 45 s and kept playing (duration 60 s, no media error); a CORS `fetch` with `Range: bytes=100-199` → 206, `Content-Range: bytes 100-199/10058063`.
+  - Clean-up: the test course was deleted (204) and the bucket is empty again. The test instructor and student accounts remain (there is no account-deletion endpoint).
+- Removed the "ephemeral disk, 1 replica" limitation.
+- Status: **S3 storage + CloudFront delivery — Completed and tested.**
