@@ -105,14 +105,26 @@ export const instructor = {
   saveQuiz: (lessonId: string, body: { passingScore: number; questions: QuizQuestionInput[] }) =>
     api<InstructorQuiz>(`/api/instructor/lessons/${lessonId}/quiz`, { method: "PUT", body }),
 
-  /** Two steps: register the upload, then send the bytes to the returned target. */
-  uploadVideo: async (lessonId: string, file: File, onProgress: (fraction: number) => void, signal?: AbortSignal) => {
+  /**
+   * Register the upload, send the bytes to the returned target (the API, or S3 directly),
+   * then, for direct uploads, ask the API to verify the stored file.
+   */
+  uploadVideo: async (
+    lessonId: string,
+    file: File,
+    onProgress: (fraction: number) => void,
+    signal?: AbortSignal,
+    onVerifying?: () => void,
+  ) => {
     const ticket = await api<UploadTicket>(`/api/instructor/lessons/${lessonId}/video`, {
       method: "POST",
       body: { fileName: file.name, mimeType: file.type, sizeBytes: file.size },
       signal,
     });
-    return uploadFile<VideoAssetInfo>(ticket.upload, file, onProgress, signal);
+    const sent = await uploadFile<VideoAssetInfo | null>(ticket.upload, file, onProgress, signal);
+    if (!ticket.upload.completeUrl) return sent as VideoAssetInfo;
+    onVerifying?.();
+    return api<VideoAssetInfo>(ticket.upload.completeUrl, { method: "POST", signal });
   },
 };
 

@@ -1,8 +1,9 @@
 import { pipeline } from "node:stream/promises";
 import type { Request, Response } from "express";
 import { userOf } from "../../middleware/auth.js";
+import { notFound } from "../../lib/errors.js";
 import { parseId } from "../../lib/validation.js";
-import { storage } from "../../storage/index.js";
+import { localDisk } from "../../storage/index.js";
 import { parseRange } from "../../storage/range.js";
 import * as videos from "./videos.service.js";
 
@@ -22,9 +23,21 @@ export async function uploadContent(req: Request, res: Response) {
   res.json(asset);
 }
 
-/** Streams the original file with HTTP Range support so players can seek. */
+export async function completeUpload(req: Request, res: Response) {
+  res.json(await videos.completeUpload(parseId(req.params.assetId, "Video"), userOf(req).id));
+}
+
+/**
+ * Plays a lesson's video. S3: redirects to a fresh CloudFront signed URL.
+ * Local: streams the original file with HTTP Range support so players can seek.
+ */
 export async function stream(req: Request, res: Response) {
-  const { asset, sizeBytes } = await videos.playableVideo(parseId(req.params.lessonId, "Lesson"), userOf(req));
+  const { asset, signed, sizeBytes } = await videos.playableVideo(parseId(req.params.lessonId, "Lesson"), userOf(req));
+  if (signed) {
+    res.set("Cache-Control", "private, no-store").redirect(302, signed.url);
+    return;
+  }
+  if (!localDisk) throw notFound("Video");
   const range = parseRange(req.headers.range, sizeBytes);
 
   res.set({
@@ -51,7 +64,7 @@ export async function stream(req: Request, res: Response) {
   }
 
   try {
-    await pipeline(storage.read(asset.storageKey, range.kind === "partial" ? range.range : undefined), res);
+    await pipeline(localDisk.read(asset.storageKey, range.kind === "partial" ? range.range : undefined), res);
   } catch (err) {
     // Players routinely abort a request when seeking; that is not an error.
     if ((err as NodeJS.ErrnoException).code !== "ERR_STREAM_PREMATURE_CLOSE") throw err;

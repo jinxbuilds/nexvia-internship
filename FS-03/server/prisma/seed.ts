@@ -112,6 +112,11 @@ interface SeedVideo {
 async function loadSeedVideo(): Promise<SeedVideo | null> {
   const configured = process.env.SEED_VIDEO_PATH?.trim();
   if (!configured) return null;
+  if (storage.driver !== "LOCAL") {
+    // With S3 the browser uploads directly; the seed does not upload through the API.
+    console.log("SEED_VIDEO_PATH ignored: videos can only be seeded with STORAGE_DRIVER=local.");
+    return null;
+  }
   const filePath = path.resolve(configured);
   const { size } = await stat(filePath);
   const handle = await open(filePath, "r");

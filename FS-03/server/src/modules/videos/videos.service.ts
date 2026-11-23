@@ -5,7 +5,8 @@ import { env } from "../../config/env.js";
 import { assertEditable, findOwnedLesson, loadLessonForViewer } from "../../lib/course-access.js";
 import { badRequest, conflict, notFound, payloadTooLarge, unsupportedMediaType } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
-import { deleteStoredFiles, storage } from "../../storage/index.js";
+import { deleteStoredFiles, localDisk, storage } from "../../storage/index.js";
+import { originalKey } from "../../storage/storage.js";
 import {
   ALLOWED_VIDEO_TYPES,
   SIGNATURE_LENGTH,
@@ -13,6 +14,7 @@ import {
   extensionFor,
   type VideoMimeType,
 } from "../../storage/video-signature.js";
+import { logger } from "../../lib/logger.js";
 import type { AuthUser } from "../../types/express.js";
 
 export const createUploadSchema = z.object({
@@ -55,17 +57,18 @@ export async function createUpload(lessonId: string, instructorId: string, input
         id,
         lessonId,
         driver: storage.driver,
-        storageKey: `videos/${lessonId}/${id}.${extensionFor(input.mimeType)}`,
+        storageKey: originalKey(lessonId, id, extensionFor(input.mimeType)),
         originalName: input.fileName,
         mimeType: input.mimeType,
         sizeBytes: input.sizeBytes,
       },
-      select: assetSelect,
+      select: { ...assetSelect, storageKey: true },
     });
   });
   if (previous) await deleteStoredFiles([previous.storageKey]);
 
-  return { asset, upload: storage.uploadTarget(asset) };
+  const { storageKey, ...publicAsset } = asset;
+  return { asset: publicAsset, upload: await storage.uploadTarget({ ...asset, storageKey }) };
 }
 
 /**
@@ -111,8 +114,8 @@ class UploadInspector extends Transform {
   }
 }
 
-/** Step 2 (local driver): receives the raw file bytes and marks the asset UPLOADED. */
-export async function receiveContent(assetId: string, instructorId: string, contentType: string | undefined, body: Readable) {
+/** An instructor's own asset that is still waiting for its file, in a course that can be edited. */
+async function findPendingAsset(assetId: string, instructorId: string) {
   const asset = await prisma.videoAsset.findFirst({
     where: { id: assetId, lesson: { section: { course: { instructorId } } } },
     include: { lesson: { include: { section: { include: { course: true } } } } },
@@ -120,15 +123,24 @@ export async function receiveContent(assetId: string, instructorId: string, cont
   if (!asset) throw notFound("Video");
   assertEditable(asset.lesson.section.course);
   if (asset.status !== "AWAITING_UPLOAD") throw conflict("This video has already been uploaded", "ALREADY_UPLOADED");
+  return asset;
+}
+
+/** Step 2 (local driver only): receives the raw file bytes and marks the asset UPLOADED. */
+export async function receiveContent(assetId: string, instructorId: string, contentType: string | undefined, body: Readable) {
+  const asset = await findPendingAsset(assetId, instructorId);
+  if (asset.driver !== "LOCAL" || !localDisk) {
+    throw conflict("Upload this video directly to storage with the URL from the upload request", "DIRECT_UPLOAD_REQUIRED");
+  }
   if (contentType?.split(";")[0]?.trim().toLowerCase() !== asset.mimeType) {
     throw unsupportedMediaType(`Send the file with Content-Type: ${asset.mimeType}`);
   }
 
   const inspector = new UploadInspector(asset.mimeType as VideoMimeType, asset.sizeBytes);
   // pipeline() (unlike .pipe()) forwards a client abort to the inspector, so the save fails cleanly.
-  await storage.save(asset.storageKey, pipeline(body, inspector, () => {}));
+  await localDisk.save(asset.storageKey, pipeline(body, inspector, () => {}));
   if (inspector.bytes !== asset.sizeBytes) {
-    await storage.delete(asset.storageKey);
+    await localDisk.delete(asset.storageKey);
     throw badRequest(`Expected ${asset.sizeBytes} bytes but received ${inspector.bytes}`, undefined, "SIZE_MISMATCH");
   }
 
@@ -139,13 +151,64 @@ export async function receiveContent(assetId: string, instructorId: string, cont
   });
 }
 
+/**
+ * Step 2 (S3 driver): after the browser has PUT the file straight to storage, checks
+ * the stored object (exists, declared size, real video signature) and marks it UPLOADED.
+ * A file that fails a check is deleted so it can be uploaded again.
+ */
+export async function completeUpload(assetId: string, instructorId: string) {
+  const asset = await findPendingAsset(assetId, instructorId);
+  if (asset.driver !== storage.driver) throw conflict("This video belongs to a different storage driver", "WRONG_STORAGE_DRIVER");
+
+  const stored = await storage.stat(asset.storageKey);
+  if (!stored) throw conflict("The file has not been uploaded to storage yet", "UPLOAD_NOT_FOUND");
+  if (stored.sizeBytes !== asset.sizeBytes) {
+    await storage.delete(asset.storageKey);
+    throw badRequest(`Expected ${asset.sizeBytes} bytes but storage holds ${stored.sizeBytes}`, undefined, "SIZE_MISMATCH");
+  }
+  const detected = detectVideoType(await storage.readHead(asset.storageKey, SIGNATURE_LENGTH));
+  if (detected !== asset.mimeType) {
+    await storage.delete(asset.storageKey);
+    throw unsupportedMediaType(`The file content is not a valid ${asset.mimeType} video`);
+  }
+
+  return prisma.videoAsset.update({
+    where: { id: asset.id },
+    data: { status: "UPLOADED", uploadedAt: new Date() },
+    select: assetSelect,
+  });
+}
+
+/**
+ * Deletes assets that were registered but never confirmed (browser closed, upload
+ * failed) along with any partial file. Returns how many were removed.
+ */
+export async function removeStaleUploads(olderThanMs = 24 * 60 * 60 * 1000, now = new Date()) {
+  const where = { status: "AWAITING_UPLOAD" as const, createdAt: { lt: new Date(now.getTime() - olderThanMs) } };
+  const stale = await prisma.videoAsset.findMany({ where, select: { id: true, storageKey: true } });
+  let removed = 0;
+  for (const asset of stale) {
+    // Re-check the status in the delete so an upload confirmed in the meantime is kept.
+    const { count } = await prisma.videoAsset.deleteMany({ where: { id: asset.id, status: "AWAITING_UPLOAD" } });
+    if (count === 0) continue;
+    await deleteStoredFiles([asset.storageKey]);
+    removed += 1;
+  }
+  if (removed > 0) logger.info({ count: removed }, "removed stale video uploads");
+  return removed;
+}
+
 /** The stored file behind a lesson's video, after the viewer's access is checked. */
 export async function playableVideo(lessonId: string, user: AuthUser) {
   const { lesson } = await loadLessonForViewer(lessonId, user);
   if (lesson.type !== "VIDEO") throw notFound("Video");
   const asset = await prisma.videoAsset.findUnique({ where: { lessonId } });
   if (!asset || (asset.status !== "UPLOADED" && asset.status !== "READY")) throw notFound("Video");
+  // Rows written by another driver (for example before production switched to S3) have no file here.
+  if (asset.driver !== storage.driver) throw notFound("Video");
+  const signed = storage.playbackUrl(asset);
+  if (signed) return { asset, signed, sizeBytes: asset.sizeBytes };
   const stored = await storage.stat(asset.storageKey);
   if (!stored) throw notFound("Video");
-  return { asset, sizeBytes: stored.sizeBytes };
+  return { asset, signed: null, sizeBytes: stored.sizeBytes };
 }

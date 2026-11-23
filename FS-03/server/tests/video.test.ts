@@ -1,6 +1,7 @@
 import type request from "supertest";
 import { describe, expect, it } from "vitest";
 import { prisma } from "../src/lib/prisma.js";
+import { removeStaleUploads } from "../src/modules/videos/videos.service.js";
 import { storage } from "../src/storage/index.js";
 import { parseRange } from "../src/storage/range.js";
 import { detectVideoType } from "../src/storage/video-signature.js";
@@ -63,6 +64,7 @@ describe("video upload (local disk driver)", () => {
       method: "PUT",
       url: `/api/instructor/videos/${created.body.asset.id}/content`,
       headers: { "Content-Type": "video/mp4" },
+      completeUrl: null,
     });
     const url = created.body.upload.url;
     expect((await instructor.agent.put(url).set("Content-Type", "video/mp4").send(file)).status).toBe(200);
@@ -134,6 +136,38 @@ describe("video upload (local disk driver)", () => {
   });
 });
 
+describe("video storage layout and clean-up", () => {
+  it("stores each asset in its own folder and has nothing to confirm with the local driver", async () => {
+    const instructor = await registerUser("INSTRUCTOR");
+    const lesson = await videoLesson(instructor);
+    const { assetId } = await uploadVideo(instructor, lesson.id);
+    const asset = await prisma.videoAsset.findUniqueOrThrow({ where: { id: assetId } });
+    expect(asset.storageKey).toBe(`videos/${lesson.id}/${assetId}/original.mp4`);
+    // The local PUT already confirmed the upload.
+    const again = await instructor.agent.post(`/api/instructor/videos/${assetId}/complete`);
+    expect(again.status).toBe(409);
+    expect(again.body.error.code).toBe("ALREADY_UPLOADED");
+  });
+
+  it("removes uploads that were never confirmed after the cut-off, and keeps the rest", async () => {
+    const instructor = await registerUser("INSTRUCTOR");
+    const pendingLesson = await videoLesson(instructor);
+    const freshLesson = await videoLesson(instructor);
+    const doneLesson = await videoLesson(instructor);
+    const register = (lessonId: string) =>
+      instructor.agent.post(`/api/instructor/lessons/${lessonId}/video`).send({ fileName: "a.mp4", mimeType: "video/mp4", sizeBytes: 100 });
+    const stale = (await register(pendingLesson.id)).body.asset.id as string;
+    const fresh = (await register(freshLesson.id)).body.asset.id as string;
+    const { assetId: done } = await uploadVideo(instructor, doneLesson.id);
+    const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    await prisma.videoAsset.updateMany({ where: { id: { in: [stale, done] } }, data: { createdAt: old } });
+
+    expect(await removeStaleUploads()).toBe(1);
+    const left = await prisma.videoAsset.findMany({ select: { id: true } });
+    expect(left.map((a) => a.id).sort()).toEqual([fresh, done].sort());
+  });
+});
+
 describe("video playback with HTTP Range", () => {
   it("serves the whole file and byte ranges to an enrolled student", async () => {
     const { course, lessons, videoFile } = await publishedCourse();
@@ -168,6 +202,6 @@ describe("video playback with HTTP Range", () => {
     const lesson = await videoLesson(instructor);
     expect((await instructor.agent.get(`/api/lessons/${lesson.id}/video`)).status).toBe(404);
     const detail = await instructor.agent.get(`/api/lessons/${lesson.id}`);
-    expect(detail.body.video).toEqual({ status: null, mimeType: null, streamUrl: null });
+    expect(detail.body.video).toEqual({ status: null, mimeType: null, streamUrl: null, streamExpiresAt: null });
   });
 });

@@ -73,7 +73,7 @@ export function videoLesson(overrides: Partial<LessonContent> = {}): LessonConte
     section: { id: "s-1", title: "Getting started" },
     course: { id: "c-1", slug: "intro-to-typescript", title: "Intro to TypeScript" },
     viewer: "ENROLLED",
-    video: { status: "UPLOADED", mimeType: "video/mp4", streamUrl: "/api/lessons/l-video/video" },
+    video: { status: "UPLOADED", mimeType: "video/mp4", streamUrl: "/api/lessons/l-video/video", streamExpiresAt: null },
     quiz: null,
     progress: { completedAt: null, videoPositionSeconds: 0 },
     ...overrides,
