@@ -384,5 +384,10 @@ Production stack, set up 2026-11-21. Secret **values** live only in the git-igno
     - The other workspace and a non-member got 404.
   - **Audit:** the five `workflow.*` and three `comment.*` actions were present.
   - **Clean-up:** both scripts' workspaces were deleted. The throwaway accounts (`@example.test`) remain, because there is no account deletion yet.
-- **Not covered in production:** the new screens were not driven in a browser this time; the browser pane had no signed-in session, so the check went through the API. The same screens are covered by the client tests and were checked by hand in the local app, including a real S3 upload from `http://localhost:5173`. The production bucket CORS for `https://nexvia-fs04-jinx.vercel.app` is configured but has not yet been exercised by a browser upload.
-- Status: workflows, comments and attachments are **Completed and tested** in production (API level).
+- **Production browser check (2026-11-23, signed-in session on https://nexvia-fs04-jinx.vercel.app, throwaway workspace), passed:**
+  - **Workflow:** the editor added QA, moved it above Done, renamed In Review to Code Review and saved a To Do → QA transition. The Kanban board then showed To Do | In Progress | Code Review | QA | Done.
+  - **Comment:** a Markdown comment rendered bold, code and a `nofollow` link; the image became a plain link with no `<img>` and no request to its host, and the raw `<img onerror>` was dropped. Editing it showed "(edited)".
+  - **Attachment:** a PDF picked in the issue dialog went by presigned PUT from the Vercel origin to the Sydney bucket (200, so the production CORS rule works), was confirmed and listed. Download issued a 60 s URL with `attachment; filename*=UTF-8''…` and returned identical bytes.
+  - **Audit and clean-up:** the audit page listed every action. Deleting the workspace removed the S3 object (HeadObject 404).
+  - The file was handed to the file input by script, because the pane has no native file picker; everything after that ran the app's own upload code.
+- Status: workflows, comments and attachments are **Completed and tested** in production.
