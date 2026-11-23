@@ -47,7 +47,7 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 |---|---|
 | Custom workflows (OWNER/ADMIN editor: add/rename/re-categorise/reorder/delete-with-move statuses, transition matrix; audited) | Completed and tested |
 | Comments (Markdown rendered sanitised, images shown as links, edited marker, newest-first pagination, per-role rules; audited) | Completed and tested |
-| Attachments (S3 presigned upload/download, confirm step, tenant key layout, stale-upload sweep, local driver; audited) | Completed and tested (production rollout pending) |
+| Attachments (S3 presigned upload/download, confirm step, tenant key layout, stale-upload sweep, local driver; audited) | Completed and tested (in production since 2026-11-23) |
 | Invitations (email invite flow; model `Invitation`) | Planned |
 | Webhooks (HMAC-SHA256, retries with backoff, delivery log) — BullMQ | Planned |
 | Background jobs: notifications, sprint reports — BullMQ | Planned |
@@ -145,18 +145,19 @@ Production stack, set up 2026-11-21. Secret **values** live only in the git-igno
 | Network | VNet `vnet-nexvia` (10.20.0.0/16), subnet `snet-cae` (10.20.0.0/27, delegated to `Microsoft.App/environments`) | needed for internal TCP ingress (Redis, later) |
 | Container Apps environment | `cae-nexvia`, workload profiles, Consumption profile only | default domain `salmonsea-d02a89f1.southeastasia.azurecontainerapps.io` |
 | API | Container App `ca-fs04-api`, external ingress → port 4000, 0.5 vCPU / 1 GiB, min 1 / max 2 replicas | https://ca-fs04-api.salmonsea-d02a89f1.southeastasia.azurecontainerapps.io |
-| Image | `ghcr.io/jinxbuilds/nexvia-fs04-api:<git sha>`, public package | first deployed tag `dd0ce79705c259b8ddbc40819a3f2e97040af81d` |
+| Image | `ghcr.io/jinxbuilds/nexvia-fs04-api:<git sha>`, public package | current tag `881e438673232f57856c6d9257afcae84085c600` (2026-11-23; first deployed tag `dd0ce79705c259b8ddbc40819a3f2e97040af81d`) |
+| Attachments | S3 bucket `nexvia-fs04-attachments-048d03` (**ap-southeast-2**), IAM user `nexvia-fs04-app` | see the attachments entry in the log |
 | Database | Neon free, AWS **ap-southeast-1**, database `neondb` | pooled URL for the API, direct URL for migrations and the seed |
 | Budget | `budget-nexvia-20`: $20/month (Nov 2026 – May 2027), alerts at 80 % and 100 % actual, 100 % forecast, sent to the subscription Owner role | subscription scope |
 | Source | private GitHub repo `jinxbuilds/nexvia-internship`, branch `main` | — |
 
 **Container App configuration**
-- Secrets: `database-url`, `direct-database-url`, `jwt-secret`.
-- Environment variables: `NODE_ENV=production`, `PORT=4000`, `TRUST_PROXY_HOPS=2`, `DATABASE_URL` (secretref `database-url`, pooled), `DIRECT_DATABASE_URL` (secretref `direct-database-url`), `JWT_SECRET` (secretref `jwt-secret`, newly generated for production).
+- Secrets: `database-url`, `direct-database-url`, `jwt-secret`, `aws-access-key-id`, `aws-secret-access-key` (the last two added 2026-11-23).
+- Environment variables: `NODE_ENV=production`, `PORT=4000`, `TRUST_PROXY_HOPS=2`, `DATABASE_URL` (secretref `database-url`, pooled), `DIRECT_DATABASE_URL` (secretref `direct-database-url`), `JWT_SECRET` (secretref `jwt-secret`, newly generated for production), `STORAGE_DRIVER=s3`, `S3_BUCKET=nexvia-fs04-attachments-048d03`, `S3_REGION=ap-southeast-2`, `AWS_ACCESS_KEY_ID` (secretref `aws-access-key-id`), `AWS_SECRET_ACCESS_KEY` (secretref `aws-secret-access-key`). The URL lifetimes use the defaults (upload 300 s, download 60 s).
 - Probes: **startup** HTTP `GET /api/health` (checks the database once per start; 5 s period, up to 30 failures for a Neon cold start); **liveness** TCP 4000 every 30 s; **readiness** TCP 4000 every 10 s. Liveness and readiness deliberately do not touch the database, so Neon free can suspend when idle; an always-on DB probe would use about 180 of the 100 free compute-hours a month.
-- Start-up: `docker-entrypoint.sh` runs `prisma migrate deploy` over `DIRECT_DATABASE_URL`, then starts the API. The first start applied `20261120174918_init`.
+- Start-up: `docker-entrypoint.sh` runs `prisma migrate deploy` over `DIRECT_DATABASE_URL`, then starts the API. The first start applied `20261120174918_init`; revision `ca-fs04-api--0000001` (2026-11-23) applied `20261122135945_comments` and `20261122140814_attachments`.
 
-**Local-only values** (`FS-04/.env.production.local`, git-ignored): `DATABASE_URL`, `DIRECT_DATABASE_URL`, `JWT_SECRET`, `SEED_USER_PASSWORD`.
+**Local-only values** (`FS-04/.env.production.local`, git-ignored): `DATABASE_URL`, `DIRECT_DATABASE_URL`, `JWT_SECRET`, `SEED_USER_PASSWORD`, `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`.
 
 **Not deployed (yet)**
 - Redis Container App: **Planned**. The API does not use Redis until the BullMQ workers exist (P1). The environment already has the VNet that internal TCP ingress requires.
@@ -352,4 +353,36 @@ Production stack, set up 2026-11-21. Secret **values** live only in the git-igno
   - Delete 204, then HeadObject 404.
   - Also uploaded a PDF from the browser on `http://localhost:5173` through the UI (bucket CORS, presigned PUT, confirm).
   - App key scope: listing the bucket, writing outside `workspaces/`, listing buckets and IAM calls are all AccessDenied; writing and deleting inside `workspaces/` work.
-- Status: **Completed and tested** locally and against AWS. Production rollout (image, `ca-fs04-api` secrets and env, Vercel) is the next step.
+- Status: **Completed and tested** locally and against AWS; deployed on 2026-11-23 (next entry).
+
+### 2026-11-23 — P1 deployed: workflows, comments, attachments
+
+- **Merge:** `origin/main` (with the FS-03 S3/CloudFront work, `e497e72`) was merged into `feat/fs04-workflows-comments-attachments` as `5089008`, not rebased, so the image commit `881e438` stays in `main`'s history. No file was changed on both sides. Before pushing, all four suites passed: FS-04 server 81, FS-04 client 39, FS-03 server 80, FS-03 client 37.
+- **Image:** `ghcr.io/jinxbuilds/nexvia-fs04-api:881e438673232f57856c6d9257afcae84085c600` (digest `sha256:6aa5b0ad…`). Before the push it was run locally against the local database in S3 mode: health ok, migrations applied, listening.
+- **`ca-fs04-api`:** added the secrets `aws-access-key-id` and `aws-secret-access-key` (written from `.env.production.local` by a script, values never printed), then one update with the new image and the storage variables (see "Container App configuration"). Revision `ca-fs04-api--0000001` is healthy with 100 % of the traffic; on start it applied the comments and attachments migrations to Neon (both only add tables). Replicas stay min 1 / max 2; the stale-upload sweep is safe with both (see the attachments entry).
+- **Frontend:** `main` fast-forwarded `e497e72 → 5089008` and pushed; Vercel rebuilt `nexvia-fs04-jinx` (new bundle with the attachments UI).
+- **Production check, attachments** (`node scripts/check-attachments-aws.mjs https://nexvia-fs04-jinx.vercel.app nexvia-fs04-attachments-048d03 nexvia`): **23/23 passed** through the Vercel rewrite. The checks:
+  - presigned PUT to the Sydney bucket under the tenant key;
+  - S3 rejected a different type or size (403), and the signed PUT returned 200;
+  - confirm returned READY;
+  - the download matched byte for byte, with `Content-Disposition: attachment`, the recorded `Content-Type`, SSE-S3 and a 60 s URL;
+  - anonymous GET, anonymous listing and plain HTTP were all 403;
+  - another workspace's user got 404 with no URL for download, list and delete;
+  - after delete, HeadObject returned 404.
+- **Production check, workflows and comments:** a throwaway API script through the same URL, with OWNER, MEMBER and VIEWER in one workspace plus a user in another workspace. **39/39 passed:**
+  - **Workflows:**
+    - MEMBER adding a status got 403.
+    - The OWNER added, renamed and reordered a status.
+    - Deleting the only DONE status got 409 `WORKFLOW_CATEGORY_REQUIRED`.
+    - To Do → Done got 409 `ILLEGAL_TRANSITION`; after adding To Do → QA Check to the matrix, that move returned 200, and the reverse was still 409.
+    - Deleting a status that holds an issue without a target got 400 `MOVE_TARGET_REQUIRED`; with a target, the issue moved to In Review.
+    - The board no longer lists the deleted status.
+  - **Comments:**
+    - OWNER and MEMBER could comment; VIEWER got 403 but could read the list, newest first.
+    - Pagination with `limit=1` and the cursor worked.
+    - MEMBER could not edit or delete the owner's comment (403) but could edit their own (`editedAt` set); the OWNER deleted the member's comment (204).
+    - The other workspace and a non-member got 404.
+  - **Audit:** the five `workflow.*` and three `comment.*` actions were present.
+  - **Clean-up:** both scripts' workspaces were deleted. The throwaway accounts (`@example.test`) remain, because there is no account deletion yet.
+- **Not covered in production:** the new screens were not driven in a browser this time; the browser pane had no signed-in session, so the check went through the API. The same screens are covered by the client tests and were checked by hand in the local app, including a real S3 upload from `http://localhost:5173`. The production bucket CORS for `https://nexvia-fs04-jinx.vercel.app` is configured but has not yet been exercised by a browser upload.
+- Status: workflows, comments and attachments are **Completed and tested** in production (API level).
