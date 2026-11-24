@@ -114,6 +114,16 @@ function eventSprint(s: SprintRow) {
   return { id: s.id, name: s.name, projectId: s.projectId, goal: s.goal, startDate: s.startDate, endDate: s.endDate };
 }
 
+/** Members with an issue assigned in the sprint: the people its start and end concern. */
+async function sprintAssignees(tx: TenantTx, sprintId: string): Promise<string[]> {
+  const rows = await tx.issue.findMany({
+    where: { sprintId, assigneeId: { not: null } },
+    select: { assigneeId: true },
+    distinct: ["assigneeId"],
+  });
+  return rows.map((r) => r.assigneeId!);
+}
+
 export async function start(ctx: TenantContext, sprintId: string, input: StartSprintInput) {
   const events: RecordedEvent[] = [];
   const result = await ctx.db.$transaction(async (tx) => {
@@ -142,7 +152,12 @@ export async function start(ctx: TenantContext, sprintId: string, input: StartSp
       before: { state: sprint.state },
       after: { state: updated.state, startDate, endDate },
     });
-    events.push(await recordEvent(tx, ctx, "sprint.started", { sprint: eventSprint(updated) }));
+    events.push(
+      await recordEvent(tx, ctx, "sprint.started", {
+        sprint: eventSprint(updated),
+        assigneeIds: await sprintAssignees(tx, sprintId),
+      }),
+    );
     return updated;
   });
   await dispatchEvents(events);
@@ -169,6 +184,8 @@ export async function complete(ctx: TenantContext, sprintId: string, moveOpenIss
       if (target.state !== "PLANNED") throw conflict("Open issues can only move to a planned sprint", "INVALID_SPRINT_STATE");
     }
 
+    // Captured before open issues leave the sprint.
+    const assigneeIds = await sprintAssignees(tx, sprintId);
     const moved = await tx.issue.updateMany({
       where: { sprintId, status: { category: { not: "DONE" } } },
       data: { sprintId: moveOpenIssuesTo },
@@ -188,7 +205,7 @@ export async function complete(ctx: TenantContext, sprintId: string, moveOpenIss
       before: { state: sprint.state },
       after: { state: updated.state, ...summary },
     });
-    events.push(await recordEvent(tx, ctx, "sprint.completed", { sprint: eventSprint(updated), summary }));
+    events.push(await recordEvent(tx, ctx, "sprint.completed", { sprint: eventSprint(updated), summary, assigneeIds }));
     return { ...updated, summary };
   });
   await dispatchEvents(events);

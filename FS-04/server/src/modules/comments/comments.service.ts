@@ -7,6 +7,7 @@ import type { TenantTx } from "../../lib/tenant-prisma.js";
 import { dispatchEvents } from "../../queue/dispatch.js";
 import type { TenantContext } from "../../types/express.js";
 import type { ListCommentsQuery } from "./comments.schemas.js";
+import { mentionedMemberIds } from "./mentions.js";
 
 const commentSelect = {
   id: true,
@@ -84,6 +85,7 @@ export async function create(ctx: TenantContext, issueId: string, body: string) 
       await recordEvent(tx, ctx, "comment.created", {
         comment: { id: comment.id, body: comment.body, author: comment.author },
         issue,
+        mentionedUserIds: await mentionedMemberIds(tx, body),
       }),
     );
     return comment;

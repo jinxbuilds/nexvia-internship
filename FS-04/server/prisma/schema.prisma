@@ -59,6 +59,14 @@ enum StorageDriver {
   S3
 }
 
+enum NotificationType {
+  ISSUE_ASSIGNED
+  COMMENT_ADDED
+  MENTIONED
+  SPRINT_STARTED
+  SPRINT_COMPLETED
+}
+
 enum AttachmentStatus {
   PENDING
   READY
@@ -98,6 +106,7 @@ model Workspace {
   comments            Comment[]
   attachments         Attachment[]
   domainEvents        DomainEvent[]
+  notifications       Notification[]
 }
 
 model Membership {
@@ -111,6 +120,7 @@ model Membership {
   workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   assignedIssues Issue[]   @relation("IssueAssignee")
+  notifications  Notification[]
 
   @@unique([workspaceId, userId])
   @@unique([workspaceId, id])
@@ -348,4 +358,29 @@ model DomainEvent {
 
   @@unique([workspaceId, id])
   @@index([dispatchedAt, createdAt])
+}
+
+// In-app notification for one member. Created by the notifications job from an outbox
+// event; (eventId, userId) is unique so a repeated job adds nothing. Issue and sprint
+// details are copied into `data`, so a notification still reads well after a delete.
+model Notification {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  workspaceId String           @db.Uuid
+  userId      String           @db.Uuid
+  type        NotificationType
+  eventId     String           @db.Uuid
+  actorId     String?          @db.Uuid
+  issueId     String?          @db.Uuid
+  sprintId    String?          @db.Uuid
+  data        Json
+  readAt      DateTime?
+  createdAt   DateTime         @default(now())
+
+  workspace Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  // Removing a member removes their notifications.
+  member    Membership @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Cascade)
+
+  @@unique([workspaceId, id])
+  @@unique([eventId, userId])
+  @@index([workspaceId, userId, readAt, createdAt])
 }

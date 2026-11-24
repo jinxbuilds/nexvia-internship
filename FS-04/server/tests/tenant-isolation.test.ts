@@ -24,6 +24,7 @@ import {
   type TestUser,
   uploadAttachment,
 } from "./helpers.js";
+import { waitForQueuesIdle } from "./queue-helpers.js";
 
 type Fixture = Awaited<ReturnType<typeof buildTenant>>;
 
@@ -40,6 +41,11 @@ async function buildTenant(name: string, key: string, owner: TestUser, member: T
     .send({ body: `${name} comment` });
   expect(comment.status).toBe(201);
   const attachment = await uploadAttachment(owner, workspace.slug, issue.id, { fileName: `${name}.txt` });
+  // The member was assigned the issue; that notification is theirs.
+  await waitForQueuesIdle();
+  const notification = await prisma.notification.findFirstOrThrow({
+    where: { workspaceId: workspace.id, userId: member.id },
+  });
   return {
     owner,
     member,
@@ -58,6 +64,7 @@ async function buildTenant(name: string, key: string, owner: TestUser, member: T
       statusId: project.inReview,
       commentId: comment.body.id,
       attachmentId: attachment.id,
+      notificationId: notification.id,
     } as Record<string, string>,
   };
 }
@@ -80,6 +87,7 @@ async function snapshot(workspaceId: string) {
     attachments: await prisma.attachment.findMany({ where, orderBy }),
     auditLogs: await prisma.auditLog.findMany({ where, orderBy }),
     domainEvents: await prisma.domainEvent.findMany({ where, orderBy }),
+    notifications: await prisma.notification.findMany({ where, orderBy }),
   };
   return JSON.stringify(data);
 }
@@ -116,6 +124,8 @@ function validBody(key: string, a: Fixture): object | undefined {
     "PATCH /sprints/:sprintId": { name: "Hacked sprint" },
     "POST /sprints/:sprintId/start": {},
     "POST /sprints/:sprintId/complete": {},
+    "POST /notifications/read-all": {},
+    "POST /notifications/:notificationId/read": {},
   };
   return bodies[key];
 }
@@ -209,6 +219,10 @@ describe("cross-tenant isolation", () => {
         "POST /sprints/:sprintId/start",
         "POST /sprints/:sprintId/complete",
         "GET /audit-log",
+        "GET /notifications",
+        "GET /notifications/unread-count",
+        "POST /notifications/read-all",
+        "POST /notifications/:notificationId/read",
       ].sort(),
     );
   });

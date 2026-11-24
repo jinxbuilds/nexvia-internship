@@ -4,9 +4,11 @@ import { logger } from "../lib/logger.js";
 import { producerConnection, workerConnection } from "./connection.js";
 import { reconcileOutbox } from "./dispatch.js";
 import { processMaintenance } from "./processors/maintenance.js";
+import { processNotifications } from "./processors/notifications.js";
 import { getQueue, type QueueName } from "./queues.js";
 
 const PROCESSORS: Partial<Record<QueueName, { processor: Processor; concurrency: number }>> = {
+  notifications: { processor: processNotifications, concurrency: 5 },
   maintenance: { processor: processMaintenance, concurrency: 1 },
 };
 

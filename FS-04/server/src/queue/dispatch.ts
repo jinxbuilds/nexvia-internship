@@ -12,8 +12,15 @@ interface JobSpec {
   name: string;
 }
 
+const NOTIFY: JobSpec = { queue: "notifications", name: "notify" };
+
 /** Which jobs each event type starts. */
-const EVENT_JOBS: Partial<Record<EventType, readonly JobSpec[]>> = {};
+const EVENT_JOBS: Partial<Record<EventType, readonly JobSpec[]>> = {
+  "issue.assigned": [NOTIFY],
+  "comment.created": [NOTIFY],
+  "sprint.started": [NOTIFY],
+  "sprint.completed": [NOTIFY],
+};
 
 /**
  * Queues the jobs for one outbox event, then marks it dispatched. Job ids derive from
