@@ -14,7 +14,7 @@ async function videoLesson(instructor: TestUser) {
 const waitingIds = async () => (await transcodeQueue().getJobs(["wait"])).map((j) => j.id).sort();
 
 describe("transcode queue", () => {
-  it("queues one transcode job when an upload is confirmed, on the list the KEDA scaler watches", async () => {
+  it("queues one transcode job on the wait list when an upload is confirmed", async () => {
     const instructor = await registerUser("INSTRUCTOR");
     const lesson = await videoLesson(instructor);
     const { assetId } = await uploadVideo(instructor, lesson.id);
@@ -23,7 +23,7 @@ describe("transcode queue", () => {
     expect(job?.data).toEqual({ assetId });
     expect(job?.opts).toMatchObject({ attempts: TRANSCODE_ATTEMPTS, backoff: { type: "exponential", delay: 30_000 } });
 
-    // KEDA's redis scaler reads LLEN of this exact key.
+    // The documented wait-list key (BullMQ 6): a LIST holding the job id.
     expect(queueKeys.wait()).toBe("fs03-test:transcode:wait");
     expect(await queueRedis().type(queueKeys.wait())).toBe("list");
     expect(await queueRedis().lrange(queueKeys.wait(), 0, -1)).toEqual([assetId]);
