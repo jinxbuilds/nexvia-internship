@@ -48,7 +48,11 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 | S3 storage driver: presigned direct browser upload + confirm step (`STORAGE_DRIVER=s3`) | Completed and tested (local and production, 2026-11-23) |
 | S3 storage + CloudFront delivery: CloudFront signed playback (custom policy, per-asset wildcard), distribution `EDSLWHJHRIX52` | Completed and tested (local and production, 2026-11-23) |
 | Stale upload clean-up (`AWAITING_UPLOAD` older than 24 h, hourly) + S3 lifecycle rule (abort incomplete multipart uploads after 1 day) | Completed and tested |
-| BullMQ `transcode` job: FFmpeg → HLS 360p/720p, VideoAsset PROCESSING → READY / FAILED, hls.js playback | Planned |
+| BullMQ `transcode` queue + worker: FFmpeg → HLS 360p/720p (H.264/AAC, 6 s segments), VideoAsset UPLOADED → PROCESSING → READY / FAILED with retries, failure reason, manual retry, start-up/hourly reconciliation and stuck-job recovery | Completed and tested (local and production, 2026-11-24; the production run was started manually, see the KEDA row) |
+| Signed HLS delivery through CloudFront (one folder-wildcard signature for every playlist and segment) | Completed and tested (production, 2026-11-24) |
+| hls.js playback with quality menu, signature renewal and MP4 fallback; "Processing…" / Failed + Retry in the builder | Completed and tested locally (Chromium, ABR and manual switch); production browser check pending |
+| Safari playback (MSE / ManagedMediaSource through hls.js) | Implemented, not tested on a device |
+| `job-fs03-transcode` started by KEDA from the Redis wait list | Partially implemented: **not working yet**, KEDA cannot connect to `ca-redis` (see the 2026-11-24 log entry) |
 | Stripe Checkout (test mode) → webhook creates Payment + Enrollment idempotently; platform fee / instructor share | Planned |
 | Certificates (pdf-lib job on 100 % completion) + public `/verify/:code` | Planned |
 | Live classes: LiveKit tokens per role, LiveSession, chat (ChatMessage) | Planned |
@@ -77,6 +81,11 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 - **Quiz saves replace all questions.** Earlier attempts keep the score they were graded with.
 - **Attempt results** show score and pass/fail only, so retries cannot reveal which options are correct.
 - **Course percentage** = completed lessons / all lessons, rounded down (100 % only when everything is complete).
+- **Transcoding runs as an event-driven Container Apps Job**, not an always-on worker, so 2 vCPU / 4 GiB is only billed while a video is processed. The API never runs FFmpeg.
+- **HLS output keys are stored on the VideoAsset (`hlsKeys`)** so deleting a video needs no `s3:ListBucket`; the IAM policy is unchanged.
+- **Stuck-job recovery.** A run that dies mid-transcode leaves its BullMQ job in the active list, where neither KEDA nor a jobId re-add would pick it up. Reconciliation (start-up and hourly) removes an unlocked job whose asset has been PROCESSING longer than `TRANSCODE_STUCK_AFTER_MS` (70 min = the 60 min replica timeout + margin) and queues it again, or marks it FAILED once 3 attempts are used. Tested in `tests/transcode-stuck.test.ts`.
+- **Safari plays through hls.js, not native HLS.** Desktop Safari (MSE) and iOS/iPadOS 17.1+ (ManagedMediaSource) use the same signed loader as Chrome and Firefox. Native HLS would request child playlists and segments without the CloudFront query string and get 403. Older iOS falls back to the MP4. Not tested on a real device.
+- **Redis has no persistence.** The database is the source of truth; reconciliation re-queues UPLOADED/PROCESSING videos after a Redis restart.
 - **S3 bucket in ap-southeast-2 (Sydney), not ap-southeast-1.** The AWS account is an AWS "project" account whose service control policy only allows regional services in its home region, Sydney; `CreateBucket` in Singapore was refused by an explicit SCP deny. CloudFront and IAM are global. The API (Singapore) presigns locally and only makes a HEAD plus a 12-byte read per upload confirm to Sydney; viewers will be served from CloudFront edges.
 - **Upload confirm step.** With S3 the browser PUTs straight to the bucket, so the API cannot inspect the bytes in flight. The presigned URL signs Content-Type and Content-Length (S3 refuses any other type or size), and `POST /api/instructor/videos/:id/complete` then checks existence, size and the magic bytes before marking the asset UPLOADED; a failing file is deleted.
 - **Storage key per asset folder:** `videos/<lessonId>/<assetId>/original.<ext>` (both drivers), so one CloudFront policy `videos/<lessonId>/<assetId>/*` will also cover the HLS output added next.
@@ -88,11 +97,17 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 - **`npm audit`:** 3 high-severity findings, one chain: `prisma` CLI → `@prisma/config` → `effect` (ReDoS in `Schema.TemplateLiteral`). `prisma` is a production dependency because the image runs `prisma migrate deploy` on start, so the package ships in the runtime image. The API process never loads it; only the migrate step does, and only on our own config and schema. `audit fix --force` would downgrade to Prisma 6, so it was not applied. Re-check on the next Prisma 7 patch release.
 - **Runtime image size (974 MB):** about 250 MB is the Prisma CLI and its dependencies (needed for migrate-on-start), and about 180 MB is FFmpeg and its libraries. Migrations could move to a separate job image if size matters.
 - **`vercel.json` hardcodes the backend host** (`ca-fs03-api.salmonsea-d02a89f1...`). A static `vercel.json` cannot read environment variables in rewrites. `vercel.ts` was not used: its docs do not mark it generally available, its helpers need the extra `@vercel/config` package, and environment variables in rewrite destinations are not documented. If the Container App is recreated under another name or environment, update the host (see "Deployment").
-- Video is served as the original uploaded MP4 through CloudFront (no HLS yet; the `transcode` job is P1). Duration is entered by the instructor (no probing without FFmpeg).
+- ~~Video is served as the original uploaded MP4 (no HLS yet).~~ Resolved 2026-11-24: READY videos play as HLS; the original MP4 remains the fallback while processing, after a failure, or where hls.js cannot run. The duration is now measured with ffprobe.
+- **KEDA does not start `job-fs03-transcode` yet.** The scaler fails to connect to `ca-redis` (first `connection refused` on the short name, then `i/o timeout` on the internal FQDN). Until fixed, a queued video waits in Redis until a run is started (`az containerapp job start -g rg-nexvia -n job-fs03-transcode`); the original MP4 plays meanwhile.
 - Paid courses cannot be enrolled in yet (402).
 - Lesson durations in the seed are made up, so they do not match the 60 s sample clip.
 - The client bundle is about 720 kB in one chunk (Vite warns); route-level code splitting is not done yet.
 - `<video>` Range requests the browser cancels itself show up as `ERR_ABORTED` in devtools; this is normal browser behaviour.
+
+## Planned improvements
+
+- **Make KEDA trigger `job-fs03-transcode`** (Partially implemented). See the known limitation above. Options still to try: the scaler's TLS/port settings for TCP ingress, an address form KEDA can reach from outside the app containers, or a different trigger (for example a short-lived cron job that exits when the queue is empty).
+- **Make `JWT_SECRET` optional for the worker process** (Planned). The transcode worker loads the same environment schema as the API, which requires `JWT_SECRET`, so `job-fs03-transcode` is given the secret although the worker never signs or checks a token. Split the schema (or make the value optional when the worker entry point loads it) and remove the secret from the job.
 
 ## Performance numbers
 
@@ -115,6 +130,20 @@ Measured locally on 2026-11-21: Docker Desktop 29.9.3 on Windows 11, 16 CPUs, 8 
 
 About two thirds of the cold start is the migrate step. These are local numbers; Azure Container Apps adds image pull and scheduling time on a scale-from-zero start.
 
+**Transcoding** (sample `bbb-60s-720p.mp4`: 60 s, 1280×720, 10,058,063 bytes; one FFmpeg pass to 360p + 720p, `-preset veryfast`)
+
+| Measure | Production (`job-fs03-transcode`, 2 vCPU / 4 GiB, 2026-11-24) | Local (16 CPUs, worker in `docker-compose.prod.yml`) |
+|---|---|---|
+| FFmpeg time | 24.3 s → **~24 s per minute of video** (0.40× real time) | 5.6 s |
+| Whole job (download + probe + FFmpeg + upload) | 28.6 s (S3 download 1.3 s, upload of 22 files 2.6 s) | 6.0 s |
+| 360p output | 6,565,955 bytes, 10 segments, peak 1.06 Mbit/s | 6,492,259 bytes |
+| 720p output | 20,665,955 bytes, 10 segments, peak 3.48 Mbit/s | 19,730,843 bytes |
+| Job cold start: execution start → worker ready (scheduling, 1 GB image pull, Node start) | 45.8 s | — |
+| Worker ready → job picked up | 43 ms | 15 ms queue wait |
+| Idle exit after the queue empties (`--exit-when-idle`) | 11.4 s; whole execution 88 s | ~12 s |
+
+Queue wait in production (enqueue → processing) was 737 s for this run, but that is the KEDA failure plus the manual start, not a representative number. Expected with a working trigger: up to one polling interval (30 s) plus the 46 s cold start.
+
 ## Deployment
 
 Production stack, set up 2026-11-21, alongside FS-04 in the same Azure resource group and Container Apps environment. Secret **values** live only in the git-ignored `FS-03/.env.production.local` and in Container App secrets; this section lists names only.
@@ -125,7 +154,7 @@ Production stack, set up 2026-11-21, alongside FS-04 in the same Azure resource 
 | API proxy | `FS-03/client/vercel.json` rewrites `/api/*` to the API host, so the session cookie stays first-party | — |
 | Azure | Azure for Students, resource group `rg-nexvia`, Container Apps environment `cae-nexvia` (shared with FS-04, Consumption profile) | region **southeastasia** |
 | API | Container App `ca-fs03-api`, external ingress → port 4100, 0.5 vCPU / 1 GiB, **min 1 / max 2** replicas | https://ca-fs03-api.salmonsea-d02a89f1.southeastasia.azurecontainerapps.io |
-| Image | `ghcr.io/jinxbuilds/nexvia-fs03-api:<git sha>`, public package | first deployed tag `c6f9f6ce0596cf7ba085c6b17d1e112cdcc53699`; current `5b6c7738ec1f84015214c26e3e63d8d14f8b89b1` (2026-11-23) |
+| Image | `ghcr.io/jinxbuilds/nexvia-fs03-api:<git sha>`, public package | first deployed tag `c6f9f6ce0596cf7ba085c6b17d1e112cdcc53699`; `5b6c7738…` (2026-11-23); current `2bbbb4d373cb24870add578ecdca3209c4e2ffde` (2026-11-24, API and transcode job) |
 | Database | Neon free, AWS **ap-southeast-1**, its own Neon endpoint (separate from FS-04), database `neondb` | pooled URL for the API, direct URL for migrations and the seed |
 | Video storage | S3 bucket `nexvia-fs03-media-24d0f3` (ap-southeast-2), delivered through CloudFront `d2wcw2jviskyq2.cloudfront.net` with signed URLs (`STORAGE_DRIVER=s3`, since 2026-11-23) | see "AWS media storage" |
 | Budget | shared `budget-nexvia-20` ($20/month) | subscription scope |
@@ -180,8 +209,17 @@ Deployed to production on 2026-11-23 (`STORAGE_DRIVER=s3`, max 2 replicas).
 
 **S3 driver environment variables (names only):** `STORAGE_DRIVER`, `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `CLOUDFRONT_DOMAIN`, `CLOUDFRONT_KEY_PAIR_ID`, `CLOUDFRONT_PRIVATE_KEY_BASE64`, and the optional `S3_UPLOAD_URL_TTL_SECONDS` (900) and `CLOUDFRONT_URL_TTL_SECONDS` (1800). All seven required values are in `.env.production.local` (`CLOUDFRONT_DOMAIN` added 2026-11-23).
 
-**Not deployed (yet)**
-- Redis and the BullMQ workers (transcoding, certificates): **Planned** (P1).
+**Queue and transcoding (created 2026-11-24)**
+
+| Resource | Configuration |
+|---|---|
+| Container App `ca-redis` | `redis:7-alpine` (7.4.12), 0.25 vCPU / 0.5 GiB, min 1 / max 1, **internal TCP ingress** 6379 (`ca-redis.internal.salmonsea-d02a89f1.southeastasia.azurecontainerapps.io`). Started as `redis-server --requirepass $REDIS_PASSWORD --maxmemory 200mb --maxmemory-policy noeviction --save "" --appendonly no`; secret `redis-password`. No persistence: lost jobs are re-queued by the API's reconciliation (database is the source of truth). Shared later with FS-04 under its own key prefix. |
+| Container Apps Job `job-fs03-transcode` | Event trigger, same image, command `node dist/worker.js --exit-when-idle` (skips the migrate entrypoint), 2 vCPU / 4 GiB, parallelism 1, max 1 execution, polling 30 s, replica timeout 3600 s, retry limit 0 (BullMQ owns retries). KEDA `redis` rule: `listName=fs03:transcode:wait`, `listLength=1`, auth `password` → `redis-password`; address `ca-redis.internal.…:6379` (was `ca-redis:6379`). Secrets: `database-url`, `jwt-secret`, `aws-access-key-id`, `aws-secret-access-key`, `redis-password`, `redis-url`. Env: `NODE_ENV`, `STORAGE_DRIVER=s3`, `S3_BUCKET`, `S3_REGION`, `QUEUE_PREFIX=fs03` and the secretrefs. No CloudFront key. **KEDA trigger not working yet.** |
+| `ca-fs03-api` | Secret `redis-url` → `REDIS_URL`, `QUEUE_PREFIX=fs03`, image `2bbbb4d…` (revision `ca-fs03-api--0000002`). |
+
+**Wait-list key (checked in the installed BullMQ 6.7.8).** A plain (non-prioritised) job is `LPUSH`ed onto the Redis **LIST** `<prefix>:<queue>:wait` → `fs03:transcode:wait`; a running job holds `fs03:transcode:<jobId>:lock`, and `job.remove()` refuses a locked job. No priorities are used, because prioritised jobs go to a sorted set the scaler would not see.
+
+Created through the ARM API (`az rest`) from generated JSON bodies that were deleted right after: `az containerapp create` could not take the `sh -c` start command, and `az containerapp job update --scale-rule-metadata` saved the rule with empty metadata.
 
 **Operational notes**
 - `az` from Git Bash: set `MSYS_NO_PATHCONV=1`.
@@ -329,3 +367,24 @@ Ported from the FS-04 deployment fixes.
   - Clean-up: the test course was deleted (204) and the bucket is empty again. The test instructor and student accounts remain (there is no account-deletion endpoint).
 - Removed the "ephemeral disk, 1 replica" limitation.
 - Status: **S3 storage + CloudFront delivery — Completed and tested.**
+
+### 2026-11-24 — BullMQ + FFmpeg HLS transcoding (P1, brief milestone 2)
+
+- Branch `feat/fs03-transcode` (worktree): commits `0ec7286` (server: queue, worker, schema, tests, compose) and `2bbbb4d` (client: hls.js playback, processing status); merged into `main` with `--no-ff` as `7ae8005` and pushed. All four suites passed on the merge commit: FS-03 server 104, FS-03 client 57, FS-04 server 81, FS-04 client 39.
+- Migration `20261123173908_video_transcoding` (additive): `durationSeconds`, `transcodeAttempts`, `failureReason`, `processingStartedAt`, `readyAt`, `hlsMasterKey`, `hlsKeys`, `renditions`, index on `status`.
+- Bugs found on the way: a course with a PROCESSING or FAILED video could not be submitted for review (fixed, the original plays); FFmpeg wrote backslash paths into the master playlist on Windows (fixed).
+- Local end-to-end (dev stack + `npm run worker`, Chromium): upload through the builder → "Processing…" → READY; HLS from the local route, ABR 360p → 720p and a manual switch to 360p.
+- Image `ghcr.io/jinxbuilds/nexvia-fs03-api:2bbbb4d…` (digest `sha256:45a12d87…602e`) smoke-tested in `docker-compose.prod.yml` (worker transcoded the sample in 6.0 s; `--exit-when-idle` exited cleanly), pushed, and pulled anonymously.
+- Azure: created `ca-redis` and `job-fs03-transcode`; `ca-fs03-api` got `REDIS_URL` and the new image (see "Queue and transcoding" under Deployment). The password is in `.env.production.local` and the `redis-password` secret only. Checked inside `ca-redis`: NOAUTH without the password, PONG with it, `noeviction`, 200 MB, `save ""`.
+- **Production check (scripted, through `https://nexvia-fs03.vercel.app`), seeded instructor:**
+  - Draft course "Transcode check (temporary)" with a VIDEO lesson; presigned PUT straight to S3 (200, 10.1 MB in 13.7 s); confirm → UPLOADED at 03:39:46 UTC.
+  - The API queued the job: `fs03:transcode:wait` and the job hash `fs03:transcode:d8e0b807-…` were in Redis.
+  - **KEDA did not start the job.** System log, right after the job was created: `KEDAScalerFailed: connection to redis failed: dial tcp 100.100.226.37:6379: connect: connection refused` (×3, with `ScaledJobCheckFailed`), then silence. After switching the rule to the internal FQDN: `dial tcp 100.100.0.210:6379: i/o timeout` once, then no further entries and no execution within ~3 min. The API itself reaches `ca-redis:6379` (it queued the job). `ca-redis` was not changed.
+  - Fallback: one run started manually at 03:51:16 (`job-fs03-transcode-qklkgjq`) → PROCESSING → **READY at 03:52:31**; execution Succeeded at 03:52:45.
+  - Signed master from CloudFront 200 (`application/vnd.apple.mpegurl`, 640x360 + 1280x720); each variant playlist 200; `seg_000.ts` of each rendition 200 (`video/mp2t`, `Cache-Control: public, max-age=31536000, immutable`).
+  - Unsigned segment 403 `MissingKey`; tampered signature 403; the same signature on another asset's folder 403; signature expired 60 s ago 403; a 4-second signature 200 at once and 403 7 s later.
+  - ffprobe: 360p segment h264 Main 640×360 + AAC LC; 720p segment h264 Main 1280×720 + AAC LC.
+  - Anonymous lesson request 401; the other seeded instructor (not owner, not enrolled; the course is a draft) 404 with no URL in the body, and 404 on the HLS route.
+  - Performance: see "Transcoding" under Performance numbers.
+  - The test course is kept for the browser playback and quality-switch check; to be deleted afterwards.
+- Status: transcoding and signed HLS delivery **Completed and tested**; hls.js playback **Completed and tested locally**, production browser check pending; KEDA trigger **not working yet**; Safari **Implemented, not tested on a device**.
