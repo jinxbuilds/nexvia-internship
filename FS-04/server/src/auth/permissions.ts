@@ -40,6 +40,9 @@ export const PERMISSIONS = {
   "attachment:moderate": ADMINS,
 
   "audit:read": ADMINS,
+
+  // Webhook endpoints, their secrets and delivery logs.
+  "webhook:manage": ADMINS,
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Permission = keyof typeof PERMISSIONS;

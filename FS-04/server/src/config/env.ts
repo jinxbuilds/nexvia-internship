@@ -43,11 +43,12 @@ const envSchema = z.object({
   // First retry delay; later retries double it (5 attempts in total).
   WEBHOOK_BACKOFF_MS: z.coerce.number().int().min(1).default(10_000),
   WEBHOOK_TIMEOUT_MS: z.coerce.number().int().min(1).max(10_000).default(10_000),
-  // Only for the test suite's local receiver; refused in production.
-  WEBHOOK_ALLOW_PRIVATE_TARGETS: z.stringbool().default(false),
+  // Lets webhooks reach loopback addresses (127.0.0.0/8, ::1) only, for the test suite's
+  // local receiver. Every other private range stays blocked. Refused in production.
+  WEBHOOK_ALLOW_LOOPBACK_TARGETS: z.stringbool().default(false),
 }).superRefine((value, ctx) => {
-  if (value.NODE_ENV === "production" && value.WEBHOOK_ALLOW_PRIVATE_TARGETS) {
-    ctx.addIssue({ code: "custom", path: ["WEBHOOK_ALLOW_PRIVATE_TARGETS"], message: "must not be enabled in production" });
+  if (value.NODE_ENV === "production" && value.WEBHOOK_ALLOW_LOOPBACK_TARGETS) {
+    ctx.addIssue({ code: "custom", path: ["WEBHOOK_ALLOW_LOOPBACK_TARGETS"], message: "must not be enabled in production" });
   }
   if (value.STORAGE_DRIVER !== "s3") return;
   for (const key of ["S3_BUCKET", "S3_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"] as const) {

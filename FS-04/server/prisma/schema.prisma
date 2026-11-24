@@ -67,6 +67,12 @@ enum NotificationType {
   SPRINT_COMPLETED
 }
 
+enum WebhookDeliveryStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
 enum AttachmentStatus {
   PENDING
   READY
@@ -107,6 +113,8 @@ model Workspace {
   attachments         Attachment[]
   domainEvents        DomainEvent[]
   notifications       Notification[]
+  webhooks            Webhook[]
+  webhookDeliveries   WebhookDelivery[]
 }
 
 model Membership {
@@ -383,4 +391,55 @@ model Notification {
   @@unique([workspaceId, id])
   @@unique([eventId, userId])
   @@index([workspaceId, userId, readAt, createdAt])
+}
+
+// An outgoing webhook endpoint. The signing secret is stored encrypted (AES-256-GCM with
+// WEBHOOK_SECRET_KEY) and returned in plain text only when created or rotated.
+model Webhook {
+  id                  String   @id @default(uuid(7)) @db.Uuid
+  workspaceId         String   @db.Uuid
+  url                 String
+  events              String[]
+  secretCiphertext    String
+  enabled             Boolean  @default(true)
+  // Deliveries that failed after their last retry, in a row; reset by any success.
+  consecutiveFailures Int      @default(0)
+  disabledReason      String?
+  createdById         String?  @db.Uuid
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  workspace  Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  deliveries WebhookDelivery[]
+
+  @@unique([workspaceId, id])
+  @@index([workspaceId, enabled])
+}
+
+// One event sent to one endpoint, with the outcome of its latest attempt. The body is
+// stored so every retry sends the same JSON (only the timestamp and signature change).
+// (webhookId, eventId) is unique, so a repeated fan-out job adds nothing; pings have no event.
+model WebhookDelivery {
+  id             String                @id @default(uuid(7)) @db.Uuid
+  workspaceId    String                @db.Uuid
+  webhookId      String                @db.Uuid
+  eventId        String?               @db.Uuid
+  eventType      String
+  payload        Json
+  status         WebhookDeliveryStatus @default(PENDING)
+  attempts       Int                   @default(0)
+  responseStatus Int?
+  durationMs     Int?
+  error          String?
+  lastAttemptAt  DateTime?
+  deliveredAt    DateTime?
+  createdAt      DateTime              @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  webhook   Webhook   @relation(fields: [workspaceId, webhookId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@unique([workspaceId, id])
+  @@unique([webhookId, eventId])
+  @@index([workspaceId, webhookId, createdAt])
+  @@index([status, createdAt])
 }

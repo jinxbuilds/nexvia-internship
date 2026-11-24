@@ -4,6 +4,8 @@ import { closeQueues } from "../src/queue/queues.js";
 import { clearQueues, waitForQueuesIdle } from "./queue-helpers.js";
 
 const TABLES = [
+  "WebhookDelivery",
+  "Webhook",
   "Notification",
   "DomainEvent",
   "AuditLog",

@@ -46,6 +46,11 @@ async function buildTenant(name: string, key: string, owner: TestUser, member: T
   const notification = await prisma.notification.findFirstOrThrow({
     where: { workspaceId: workspace.id, userId: member.id },
   });
+  // Created last and subscribed to issue.created only, so nothing below delivers to it.
+  const webhook = await owner.agent
+    .post(`/api/w/${workspace.slug}/webhooks`)
+    .send({ url: "http://127.0.0.1:9/hook", events: ["issue.created"] });
+  expect(webhook.status).toBe(201);
   return {
     owner,
     member,
@@ -65,6 +70,7 @@ async function buildTenant(name: string, key: string, owner: TestUser, member: T
       commentId: comment.body.id,
       attachmentId: attachment.id,
       notificationId: notification.id,
+      webhookId: webhook.body.id,
     } as Record<string, string>,
   };
 }
@@ -88,6 +94,8 @@ async function snapshot(workspaceId: string) {
     auditLogs: await prisma.auditLog.findMany({ where, orderBy }),
     domainEvents: await prisma.domainEvent.findMany({ where, orderBy }),
     notifications: await prisma.notification.findMany({ where, orderBy }),
+    webhooks: await prisma.webhook.findMany({ where, orderBy }),
+    webhookDeliveries: await prisma.webhookDelivery.findMany({ where, orderBy }),
   };
   return JSON.stringify(data);
 }
@@ -126,6 +134,10 @@ function validBody(key: string, a: Fixture): object | undefined {
     "POST /sprints/:sprintId/complete": {},
     "POST /notifications/read-all": {},
     "POST /notifications/:notificationId/read": {},
+    "POST /webhooks": { url: "http://127.0.0.1:9/hook", events: ["issue.created"] },
+    "PATCH /webhooks/:webhookId": { events: ["issue.updated"] },
+    "POST /webhooks/:webhookId/rotate-secret": {},
+    "POST /webhooks/:webhookId/test": {},
   };
   return bodies[key];
 }
@@ -223,6 +235,13 @@ describe("cross-tenant isolation", () => {
         "GET /notifications/unread-count",
         "POST /notifications/read-all",
         "POST /notifications/:notificationId/read",
+        "GET /webhooks",
+        "POST /webhooks",
+        "PATCH /webhooks/:webhookId",
+        "DELETE /webhooks/:webhookId",
+        "POST /webhooks/:webhookId/rotate-secret",
+        "POST /webhooks/:webhookId/test",
+        "GET /webhooks/:webhookId/deliveries",
       ].sort(),
     );
   });

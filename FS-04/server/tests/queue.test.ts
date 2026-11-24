@@ -74,7 +74,7 @@ describe("hourly maintenance job", () => {
 
     const done = await getQueue("maintenance").getJob(job.id!);
     expect(await done?.getState()).toBe("completed");
-    expect(done?.returnvalue).toEqual({ staleUploads: 1, events: 1 });
+    expect(done?.returnvalue).toEqual({ staleUploads: 1, events: 1, deliveries: 0 });
     expect(await prisma.attachment.count({ where: { id: upload.body.attachment.id } })).toBe(0);
     expect(await prisma.domainEvent.count({ where: { workspaceId: workspace.id, dispatchedAt: null } })).toBe(0);
   });

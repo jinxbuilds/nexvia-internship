@@ -31,8 +31,8 @@ export default defineConfig({
       WEBHOOK_SECRET_KEY: randomBytes(32).toString("base64"),
       WEBHOOK_BACKOFF_MS: "20",
       WEBHOOK_TIMEOUT_MS: "1000",
-      // The webhook tests deliver to a receiver on 127.0.0.1.
-      WEBHOOK_ALLOW_PRIVATE_TARGETS: "true",
+      // The webhook tests deliver to a receiver on 127.0.0.1; other private ranges stay blocked.
+      WEBHOOK_ALLOW_LOOPBACK_TARGETS: "true",
     },
     testTimeout: 30_000,
     hookTimeout: 60_000,

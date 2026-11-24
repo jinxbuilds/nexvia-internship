@@ -5,10 +5,12 @@ import { producerConnection, workerConnection } from "./connection.js";
 import { reconcileOutbox } from "./dispatch.js";
 import { processMaintenance } from "./processors/maintenance.js";
 import { processNotifications } from "./processors/notifications.js";
+import { processWebhooks, reconcileDeliveries } from "./processors/webhooks.js";
 import { getQueue, type QueueName } from "./queues.js";
 
 const PROCESSORS: Partial<Record<QueueName, { processor: Processor; concurrency: number }>> = {
   notifications: { processor: processNotifications, concurrency: 5 },
+  webhooks: { processor: processWebhooks, concurrency: 10 },
   maintenance: { processor: processMaintenance, concurrency: 1 },
 };
 
@@ -52,9 +54,14 @@ export async function registerSchedulers(): Promise<void> {
   }
 }
 
-/** Runs the outbox reconcile without letting a failure escape (it is retried hourly anyway). */
+/**
+ * Re-queues work lost from Redis (outbox events, then pending webhook deliveries) without
+ * letting a failure escape: the hourly maintenance job retries it anyway.
+ */
 export function reconcileSafely(reason: string): void {
-  reconcileOutbox().catch((err: unknown) => logger.warn({ err: (err as Error).message, reason }, "outbox reconcile failed"));
+  reconcileOutbox()
+    .then(() => reconcileDeliveries())
+    .catch((err: unknown) => logger.warn({ err: (err as Error).message, reason }, "outbox reconcile failed"));
 }
 
 const RECONNECT_DEBOUNCE_MS = 30_000;
