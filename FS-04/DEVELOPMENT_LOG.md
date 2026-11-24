@@ -49,8 +49,8 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 | Comments (Markdown rendered sanitised, images shown as links, edited marker, newest-first pagination, per-role rules; audited) | Completed and tested |
 | Attachments (S3 presigned upload/download, confirm step, tenant key layout, stale-upload sweep, local driver; audited) | Completed and tested (in production since 2026-11-23) |
 | Invitations (email invite flow; model `Invitation`) | Planned |
-| Webhooks (HMAC-SHA256, retries with backoff, delivery log) — BullMQ | Planned |
-| Background jobs: notifications, sprint reports — BullMQ | Planned |
+| Webhooks (HMAC-SHA256 over timestamp.body, 5 attempts with exponential backoff, delivery log, auto-disable after 5 failed deliveries, SSRF guard with pinned DNS, encrypted secrets; settings page) — BullMQ | Completed and tested (locally; not deployed yet) |
+| Background jobs: in-app notifications (assigned, comment, @mention, sprint started/completed; bell), sprint reports + CSV, weekly summary (Mondays 00:00 UTC), hourly maintenance — BullMQ + transactional outbox | Completed and tested (locally; not deployed yet) |
 | Stripe Billing in test mode + plan limits (Free: 2 projects, 5 members) | Planned |
 | Production API image (multi-stage, non-root, healthcheck, `prisma migrate deploy` on start) + `docker-compose.prod.yml` | Completed and tested |
 | Client production config: `VITE_API_BASE_URL`, `vercel.json` (`/api/*` rewrite + SPA fallback) | Partially implemented (backend host in `vercel.json` is a placeholder until the API is deployed) |
@@ -72,7 +72,9 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 1. **Backend framework:** the brief's tool list says Node.js/Express/Prisma, but milestones 2 and 5 mention Django REST Framework and Celery. We use **Node.js + Express + Prisma**. "Permissions per role" is an Express RBAC middleware; Celery's role will be filled by **BullMQ + Redis**. Reason: one language across both projects, and Celery has no official Windows support.
 2. **Members in P0:** owners and admins add *already registered* users by email. The invitation flow (Invitation model, email link) is P1.
 3. **Deleting a workflow status moves its issues without checking transitions.** The admin picks the target status; the move is recorded in the `workflow.status_deleted` audit entry (count and target) rather than as one `issue.transitioned` entry per issue.
-4. **Stale-upload cleanup runs in the API process, not in BullMQ (yet).** Every API replica sweeps at start-up and hourly; the sweep is safe to run concurrently (see the attachments entry). It can move to a BullMQ repeatable job once the workers exist.
+4. **Stale-upload cleanup** — *resolved 2026-11-24.* It no longer runs on a `setInterval` in every API replica; it is part of the hourly BullMQ `hourly-maintenance` job (one run per hour across all replicas).
+5. **Celery → BullMQ, workers inside the API container.** The brief's Celery jobs are BullMQ queues (`notifications`, `webhooks`, `reports`, `maintenance`) on Redis. The workers run in the `ca-fs04-api` process (`JOBS_ENABLED=true`) instead of a separate worker app, to stay within the student credit; `JOBS_ENABLED=false` turns a process into a producer only, so a separate worker can be split off later without code changes.
+6. **No email notifications.** Notifications are in-app only (bell + unread count); email delivery was left out by request.
 
 ---
 
@@ -88,9 +90,23 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
   - `COLLATE "C"` on `Issue.rank`.
   - The partial unique index `Sprint_one_active_per_project`.
 - **Routes as data:** each module exports a `WorkspaceRoute[]` (method, path, permission, handler). The app builds the router from those lists. The cross-tenant suite reads the same list, so a new route without a cross-tenant test fails the guard test.
+- **Background jobs and the transactional outbox:** a service writes a `DomainEvent` row in the same transaction as the change and its audit entry, then enqueues jobs after the commit (`jobId` = event id, so a repeat enqueue is a no-op) and stamps `dispatchedAt`. If Redis is down at that moment the request still succeeds and the event waits in the table. Every BullMQ key starts with `QUEUE_PREFIX` (`fs04`), so the Redis instance shared with FS-03 (`fs03`) is safe.
+- **Neon free-compute constraint — nothing polls Postgres on a short timer.** Neon free has 100 CU-hours a month and suspends when idle, so outbox reconcile (re-dispatch undispatched events, re-enqueue PENDING webhook deliveries) runs only:
+  1. at worker start-up;
+  2. when the Redis connection becomes ready again after a reconnect (debounced);
+  3. hourly, inside the `hourly-maintenance` job together with the stale-attachment sweep.
+
+  The only schedulers are `hourly-maintenance` (`0 * * * *`) and `weekly-summary` (`0 0 * * 1`), both UTC; a test fails if any scheduler repeats more often than hourly. BullMQ itself polls Redis only. In the browser the unread count refetches every 60 s only while the tab is visible, and the webhook delivery log refetches only while a delivery is PENDING.
+- **Webhook target safety:** the URL is checked when it is saved and again before every attempt. All resolved addresses must be public (a `BlockList` of private, loopback, link-local, CGNAT, documentation, benchmark, multicast and reserved ranges, plus 168.63.129.16 and 64:ff9b::/96); the request is then sent to the vetted address (pinned lookup, so DNS rebinding cannot swap it), redirects are not followed, and the timeout is 10 s. HTTPS is required in production. Endpoint secrets are encrypted with AES-256-GCM (`WEBHOOK_SECRET_KEY`) and shown only once.
+- **Sprint report figures are snapshotted** inside the start/complete transactions (committed scope on start; completed and carried-over issues on complete), so the report job is correct even though completing a sprint moves its open issues. Reports are upserted by `sprintId`, so a retried job does not duplicate them. CSV cells that start with `= + - @` are prefixed with `'` to stop formula injection.
 
 ## Known limitations / issues
 
+- **Event recovery after a Redis outage can take up to an hour** if the reconnect hook misses it (the hourly reconcile catches it); this is the price of not polling Neon.
+- **`ca-redis` has no persistence.** A Redis restart loses queued jobs; the outbox and PENDING-delivery reconcile re-enqueue them, and schedulers are re-registered on every start. Job history (completed/failed lists) is lost.
+- **Weekly summary** is covered by tests (processor run for a fixed week) but will only be seen in production after its first Monday 00:00 UTC run.
+- **Notifications are in-app only** (no email, no push). The bell polls; there is no live push to the browser.
+- **Mentions** are written as `@` + the member's email; there is no @-autocomplete.
 - **Attachment objects are deleted after the database commit.** If S3 is unreachable at that moment the row is gone but the object stays (logged as `failed to delete stored attachment`). Objects are private and keyed per workspace, so this costs storage, not data exposure.
 - **A very slow upload can race the stale sweep.** The sweep removes PENDING rows older than 1 hour; upload URLs expire after 5 minutes, so an upload would have to start in time and still be running an hour later to leave an orphaned object.
 - **No per-workspace storage quota** yet (only the 10 MB per-file limit).
@@ -160,7 +176,7 @@ Production stack, set up 2026-11-21. Secret **values** live only in the git-igno
 **Local-only values** (`FS-04/.env.production.local`, git-ignored): `DATABASE_URL`, `DIRECT_DATABASE_URL`, `JWT_SECRET`, `SEED_USER_PASSWORD`, `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`.
 
 **Not deployed (yet)**
-- Redis Container App: **Planned**. The API does not use Redis until the BullMQ workers exist (P1). The environment already has the VNet that internal TCP ingress requires.
+- BullMQ jobs (notifications, webhooks, reports, maintenance): **Planned** for deployment. The plan reuses the existing `ca-redis` Container App (shared with FS-03, internal TCP ingress, no persistence) with `QUEUE_PREFIX=fs04`, and adds the secrets `redis-url` and `webhook-secret-key` to `ca-fs04-api`.
 - CI/CD deployment from GitHub Actions: **Planned**. A service principal scoped to `rg-nexvia` (Contributor) can be created on this subscription; the test principal was deleted again.
 
 **Operational notes**
@@ -391,3 +407,47 @@ Production stack, set up 2026-11-21. Secret **values** live only in the git-igno
   - **Audit and clean-up:** the audit page listed every action. Deleting the workspace removed the S3 object (HeadObject 404).
   - The file was handed to the file input by script, because the pane has no native file picker; everything after that ran the app's own upload code.
 - Status: workflows, comments and attachments are **Completed and tested** in production.
+
+### 2026-11-24 — P1: background jobs, notifications, webhooks, reports (BullMQ)
+
+Branch `feat/fs04-jobs`, five commits. Each one passed the full server and client suites, typecheck and build before it was committed.
+
+- **`37814bf` Queue infrastructure.**
+  - BullMQ 6.7.8 + ioredis 6.1.0, the same versions as FS-03.
+  - New env: `REDIS_URL`, `QUEUE_PREFIX`, `JOBS_ENABLED`.
+  - Transactional outbox: migration `domain_events`, `recordEvent` inside the service transaction, dispatch after commit.
+  - The `setInterval` stale-upload sweep was replaced by the hourly `hourly-maintenance` scheduler, which also runs outbox reconcile.
+  - Reconcile also runs at worker start-up and after a Redis reconnect. See the Neon note under "Design notes".
+  - Server tests 88/88 (12 files).
+- **`dd0b172` Notifications.**
+  - Migration `notifications`.
+  - Events: issue assigned, comment on an issue you reported or are assigned, `@email` mention, sprint started/completed for the sprint's assignees.
+  - Never sent to the actor. A mention replaces the comment notification for the same person. `(eventId, userId)` is unique, so a retried job adds nothing.
+  - API: list (cursor, `unread`), unread count, mark read, mark all read. Another member's notification returns 404.
+  - Server 98/98 (13 files).
+- **`5def7d6` Webhooks.**
+  - Migration `webhooks`; new permission `webhook:manage` (OWNER, ADMIN).
+  - Endpoints: CRUD, rotate secret, test ping, delivery log.
+  - Delivery: signed `X-Timestamp` / `X-Signature: sha256=…` over `timestamp.body`; 5 attempts with exponential backoff (10 s, doubling); the body is stored so every retry sends the same JSON.
+  - Auto-disable after 5 deliveries in a row fail; any success resets the count. Re-enabling is manual and audited.
+  - SSRF guard as described in the design notes, including the extra ranges 168.63.129.16/32, 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24 and 64:ff9b::/96.
+  - The test suite reaches a local receiver through `WEBHOOK_ALLOW_LOOPBACK_TARGETS` (loopback only, refused when `NODE_ENV=production`).
+  - Server 160/160 (15 files).
+- **`76abd19` Reports.**
+  - Migration `sprint_reports`; new permission `report:read` (all roles).
+  - Sprint report built on `sprint.completed` from the snapshots, with CSV download.
+  - Weekly workspace summary: scheduler `0 0 * * 1` UTC, one job per workspace, upserted per week.
+  - Server 168/168 (16 files).
+- **`ee3bc6b` Client.**
+  - Notification bell in the header.
+  - Webhooks settings page (`/w/:slug/settings/webhooks`) with the one-time secret dialog and delivery log.
+  - Reports page (`/w/:slug/reports`) with CSV download and weekly summaries.
+  - `?issue=<id>` opens an issue on the board. "View report" link on completed sprints. Mention hint under the comment box.
+  - Client 55/55 (9 files).
+- **Manual check (local dev app, browser):** workers and both schedulers registered on start.
+  - A sprint completed through the API produced a report with the expected figures (committed 8 pts / 2 issues, completed 5 / 2, carried over 5 / 1, added after start 2 / 1).
+  - The CSV downloaded as `text/csv` with the expected rows.
+  - The webhooks page showed the server's refusal of `https://169.254.169.254/latest`.
+  - The bell's empty state rendered. No unexpected console errors.
+  - Not checked by hand: a live ping to an outside receiver and a notification between two real accounts (both covered by the automated tests).
+- **Status:** webhooks and background jobs are **Completed and tested** locally. Not deployed yet (see "Not deployed (yet)").
