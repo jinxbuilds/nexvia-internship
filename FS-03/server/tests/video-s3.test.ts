@@ -1,6 +1,8 @@
 import { verify } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "../src/lib/prisma.js";
+import { transcodeQueue } from "../src/queue/transcode-queue.js";
+import { processTranscode } from "../src/transcode/processor.js";
 import {
   BUCKET,
   CLOUDFRONT_DOMAIN,
@@ -12,8 +14,10 @@ import {
   fromCloudFrontBase64,
   keyOf,
   objects,
+  s3Storage,
 } from "./fake-s3.js";
 import { addLesson, addSection, createCourse, enroll, fakeMp4, publishedCourse, registerUser, setDirectUploader, type TestUser } from "./helpers.js";
+import { binaries, makeClip, quietLogger } from "./media.js";
 
 // Every module in this file sees the S3 driver (with an in-memory client) instead of local disk.
 vi.mock("../src/storage/index.js", async () => {
@@ -186,5 +190,84 @@ describe("S3 driver: CloudFront signed playback", () => {
     const res = await student.agent.get(`/api/lessons/${lessons.video}`);
     expect(res.body.video).toMatchObject({ streamUrl: null, streamExpiresAt: null });
     expect((await student.agent.get(`/api/lessons/${lessons.video}/video`).redirects(0)).status).toBe(404);
+  });
+});
+
+describe("S3 driver: transcoding and HLS playback", () => {
+  it("queues a transcode once the upload is confirmed", async () => {
+    const instructor = await registerUser("INSTRUCTOR");
+    const lesson = await videoLesson(instructor);
+    const { asset, upload } = await register(instructor, lesson.id, 4096);
+    await browserPut(upload, fakeMp4(4096));
+    expect(await transcodeQueue().getJob(asset.id)).toBeUndefined();
+    expect((await instructor.agent.post(upload.completeUrl)).status).toBe(200);
+    expect((await transcodeQueue().getJob(asset.id))?.data).toEqual({ assetId: asset.id });
+  });
+
+  it("transcodes from S3 and stores the HLS output beside the original", async () => {
+    const instructor = await registerUser("INSTRUCTOR");
+    const lesson = await videoLesson(instructor);
+    const clip = (await makeClip({ width: 640, height: 360, seconds: 3, audio: true })).body;
+    const { asset, upload } = await register(instructor, lesson.id, clip.length);
+    await browserPut(upload, clip);
+    expect((await instructor.agent.post(upload.completeUrl)).status).toBe(200);
+
+    const outcome = await processTranscode(
+      { assetId: asset.id, attempt: 1, maxAttempts: 3 },
+      { storage: s3Storage, binaries, logger: quietLogger },
+    );
+    expect(outcome.status).toBe("READY");
+    const row = await prisma.videoAsset.findUniqueOrThrow({ where: { id: asset.id } });
+    const prefix = `videos/${lesson.id}/${asset.id}/hls/`;
+    expect(row.hlsKeys.length).toBeGreaterThanOrEqual(3);
+    for (const key of row.hlsKeys) {
+      expect(key.startsWith(prefix)).toBe(true);
+      const stored = objects.get(key)!;
+      expect(stored.contentType).toBe(key.endsWith(".m3u8") ? "application/vnd.apple.mpegurl" : "video/mp2t");
+      expect(stored.cacheControl).toBe("public, max-age=31536000, immutable");
+    }
+    expect(objects.get(`${prefix}master.m3u8`)!.body.toString("utf8")).toContain("360p/index.m3u8");
+
+    // Replacing the video removes the original and every HLS file.
+    await register(instructor, lesson.id, 2048);
+    for (const key of [keyOf(upload.url), ...row.hlsKeys]) expect(objects.has(key), key).toBe(false);
+  });
+
+  it("offers a signed HLS master URL only when READY, covering the whole asset folder", async () => {
+    const { course, lessons } = await publishedCourse();
+    const student = await registerUser("STUDENT");
+    await enroll(student, course.id);
+    const asset = await prisma.videoAsset.findUniqueOrThrow({ where: { lessonId: lessons.video } });
+    const masterKey = `videos/${lessons.video}/${asset.id}/hls/master.m3u8`;
+
+    for (const status of ["UPLOADED", "PROCESSING", "FAILED"] as const) {
+      await prisma.videoAsset.update({ where: { id: asset.id }, data: { status, hlsMasterKey: status === "FAILED" ? masterKey : null } });
+      const res = await student.agent.get(`/api/lessons/${lessons.video}`);
+      expect(res.body.video, status).toMatchObject({ status, hlsUrl: null });
+      // The original stays playable meanwhile.
+      expect(new URL(res.body.video.streamUrl).pathname).toBe(`/${asset.storageKey}`);
+    }
+
+    await prisma.videoAsset.update({ where: { id: asset.id }, data: { status: "READY", hlsMasterKey: masterKey } });
+    const res = await student.agent.get(`/api/lessons/${lessons.video}`);
+    const { hlsUrl, streamUrl, streamExpiresAt } = res.body.video as { hlsUrl: string; streamUrl: string; streamExpiresAt: string };
+    const url = new URL(hlsUrl);
+    expect(`${url.origin}${url.pathname}`).toBe(`https://${CLOUDFRONT_DOMAIN}/${masterKey}`);
+    expect([...url.searchParams.keys()].sort()).toEqual(["Key-Pair-Id", "Policy", "Signature"]);
+
+    // The policy is the asset-folder wildcard, so the client can reuse this query for every
+    // playlist and segment; the signature verifies against the key group's public key.
+    const policyJson = Buffer.from(fromCloudFrontBase64(url.searchParams.get("Policy")!), "base64");
+    const policy = JSON.parse(policyJson.toString("utf8"));
+    expect(policy.Statement[0].Resource).toBe(`https://${CLOUDFRONT_DOMAIN}/videos/${lessons.video}/${asset.id}/*`);
+    expect(Math.floor(new Date(streamExpiresAt).getTime() / 1000)).toBe(policy.Statement[0].Condition.DateLessThan["AWS:EpochTime"]);
+    const signature = Buffer.from(fromCloudFrontBase64(url.searchParams.get("Signature")!), "base64");
+    expect(verify("RSA-SHA1", policyJson, cloudFrontKeys.publicKey, signature)).toBe(true);
+    expect(new URL(streamUrl).searchParams.get("Policy")).toBe(url.searchParams.get("Policy"));
+  });
+
+  it("refuses to sign keys outside the asset folder", () => {
+    const asset = { id: "a1", lessonId: "l1", storageKey: "videos/l1/a1/original.mp4", mimeType: "video/mp4", sizeBytes: 1 };
+    expect(() => s3Storage.hlsPlaybackUrl(asset, "videos/l1/other/hls/master.m3u8")).toThrow("outside the asset folder");
   });
 });

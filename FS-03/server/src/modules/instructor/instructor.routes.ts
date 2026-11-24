@@ -30,3 +30,4 @@ instructorRouter.put("/lessons/:lessonId/quiz", c.saveQuiz);
 instructorRouter.post("/lessons/:lessonId/video", videos.createUpload);
 instructorRouter.put("/videos/:assetId/content", videos.uploadContent);
 instructorRouter.post("/videos/:assetId/complete", videos.completeUpload);
+instructorRouter.post("/videos/:assetId/retry", videos.retry);

@@ -44,7 +44,21 @@ export interface StorageService {
    * A short-lived URL the browser can play directly, or null when playback goes
    * through the API's own Range endpoint.
    */
-  playbackUrl(asset: StoredAsset): { url: string; expiresAt: Date } | null;
+  playbackUrl(asset: StoredAsset): SignedUrl | null;
+  /**
+   * A short-lived URL of the asset's HLS master playlist whose signature also covers
+   * every playlist and segment in the asset folder, or null when the API serves HLS itself.
+   */
+  hlsPlaybackUrl(asset: StoredAsset, masterKey: string): SignedUrl | null;
+  /** Copies the object to a local file (used by the transcoding worker). */
+  downloadToFile(key: string, filePath: string): Promise<void>;
+  /** Stores a local file under `key` (used by the transcoding worker). */
+  uploadFile(key: string, filePath: string, options: { contentType: string; cacheControl?: string }): Promise<void>;
+}
+
+export interface SignedUrl {
+  url: string;
+  expiresAt: Date;
 }
 
 /** Storage key for an asset's original file. Each asset gets its own folder (HLS output will sit beside it). */
@@ -53,3 +67,12 @@ export const originalKey = (lessonId: string, assetId: string, extension: string
 
 /** The folder holding everything stored for one asset. */
 export const assetPrefix = (lessonId: string, assetId: string) => `videos/${lessonId}/${assetId}/`;
+
+/** Folder of an asset's HLS output: master.m3u8 plus one sub-folder per rendition. */
+export const hlsPrefix = (lessonId: string, assetId: string) => `${assetPrefix(lessonId, assetId)}hls/`;
+
+/** Every stored file of an asset: the original and any HLS output. */
+export const assetFileKeys = (asset: { storageKey: string; hlsKeys?: string[] | null }) => [
+  asset.storageKey,
+  ...(asset.hlsKeys ?? []),
+];

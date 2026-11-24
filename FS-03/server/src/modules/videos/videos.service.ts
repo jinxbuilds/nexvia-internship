@@ -6,7 +6,7 @@ import { assertEditable, findOwnedLesson, loadLessonForViewer } from "../../lib/
 import { badRequest, conflict, notFound, payloadTooLarge, unsupportedMediaType } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
 import { deleteStoredFiles, localDisk, storage } from "../../storage/index.js";
-import { originalKey } from "../../storage/storage.js";
+import { assetFileKeys, hlsPrefix, originalKey } from "../../storage/storage.js";
 import {
   ALLOWED_VIDEO_TYPES,
   SIGNATURE_LENGTH,
@@ -16,6 +16,7 @@ import {
 } from "../../storage/video-signature.js";
 import { logger } from "../../lib/logger.js";
 import type { AuthUser } from "../../types/express.js";
+import { queueTranscode } from "./transcode.service.js";
 
 export const createUploadSchema = z.object({
   fileName: z.string().trim().min(1).max(255),
@@ -34,7 +35,13 @@ const assetSelect = {
   status: true,
   uploadedAt: true,
   createdAt: true,
+  durationSeconds: true,
+  failureReason: true,
+  readyAt: true,
 } as const;
+
+/** Statuses whose original file is stored; it plays until (and if) HLS is READY. */
+export const PLAYABLE_STATUSES = ["UPLOADED", "PROCESSING", "READY", "FAILED"] as const;
 
 /**
  * Step 1 of an upload: registers the asset and says where to send the bytes.
@@ -48,7 +55,7 @@ export async function createUpload(lessonId: string, instructorId: string, input
     throw payloadTooLarge(`Videos may be at most ${env.MAX_VIDEO_BYTES} bytes`);
   }
 
-  const previous = await prisma.videoAsset.findUnique({ where: { lessonId }, select: { storageKey: true } });
+  const previous = await prisma.videoAsset.findUnique({ where: { lessonId }, select: { storageKey: true, hlsKeys: true } });
   const id = randomUUID();
   const asset = await prisma.$transaction(async (tx) => {
     if (previous) await tx.videoAsset.delete({ where: { lessonId } });
@@ -65,7 +72,7 @@ export async function createUpload(lessonId: string, instructorId: string, input
       select: { ...assetSelect, storageKey: true },
     });
   });
-  if (previous) await deleteStoredFiles([previous.storageKey]);
+  if (previous) await deleteStoredFiles(assetFileKeys(previous));
 
   const { storageKey, ...publicAsset } = asset;
   return { asset: publicAsset, upload: await storage.uploadTarget({ ...asset, storageKey }) };
@@ -144,11 +151,7 @@ export async function receiveContent(assetId: string, instructorId: string, cont
     throw badRequest(`Expected ${asset.sizeBytes} bytes but received ${inspector.bytes}`, undefined, "SIZE_MISMATCH");
   }
 
-  return prisma.videoAsset.update({
-    where: { id: asset.id },
-    data: { status: "UPLOADED", uploadedAt: new Date() },
-    select: assetSelect,
-  });
+  return markUploaded(asset.id);
 }
 
 /**
@@ -172,11 +175,18 @@ export async function completeUpload(assetId: string, instructorId: string) {
     throw unsupportedMediaType(`The file content is not a valid ${asset.mimeType} video`);
   }
 
-  return prisma.videoAsset.update({
-    where: { id: asset.id },
+  return markUploaded(asset.id);
+}
+
+/** The file is stored and checked: mark it UPLOADED and queue its transcode. */
+async function markUploaded(assetId: string) {
+  const asset = await prisma.videoAsset.update({
+    where: { id: assetId },
     data: { status: "UPLOADED", uploadedAt: new Date() },
     select: assetSelect,
   });
+  await queueTranscode(asset.id);
+  return asset;
 }
 
 /**
@@ -203,7 +213,7 @@ export async function playableVideo(lessonId: string, user: AuthUser) {
   const { lesson } = await loadLessonForViewer(lessonId, user);
   if (lesson.type !== "VIDEO") throw notFound("Video");
   const asset = await prisma.videoAsset.findUnique({ where: { lessonId } });
-  if (!asset || (asset.status !== "UPLOADED" && asset.status !== "READY")) throw notFound("Video");
+  if (!asset || !(PLAYABLE_STATUSES as readonly string[]).includes(asset.status)) throw notFound("Video");
   // Rows written by another driver (for example before production switched to S3) have no file here.
   if (asset.driver !== storage.driver) throw notFound("Video");
   const signed = storage.playbackUrl(asset);
@@ -211,4 +221,26 @@ export async function playableVideo(lessonId: string, user: AuthUser) {
   const stored = await storage.stat(asset.storageKey);
   if (!stored) throw notFound("Video");
   return { asset, signed: null, sizeBytes: stored.sizeBytes };
+}
+
+const HLS_FILE = /^(?:master\.m3u8|(?:360p|720p)\/(?:index\.m3u8|seg_\d{3,5}\.ts))$/;
+
+/**
+ * One HLS file of a READY lesson video, for the local driver (S3 playback goes straight to
+ * CloudFront). Access is checked on every request, as for the original.
+ */
+export async function localHlsFile(lessonId: string, user: AuthUser, file: string) {
+  if (!localDisk || !HLS_FILE.test(file)) throw notFound("Video");
+  const { lesson } = await loadLessonForViewer(lessonId, user);
+  if (lesson.type !== "VIDEO") throw notFound("Video");
+  const asset = await prisma.videoAsset.findUnique({ where: { lessonId } });
+  if (!asset || asset.status !== "READY" || asset.driver !== "LOCAL") throw notFound("Video");
+  const key = hlsPrefix(asset.lessonId, asset.id) + file;
+  const stored = await localDisk.stat(key);
+  if (!stored) throw notFound("Video");
+  return {
+    key,
+    sizeBytes: stored.sizeBytes,
+    contentType: file.endsWith(".m3u8") ? "application/vnd.apple.mpegurl" : "video/mp2t",
+  };
 }

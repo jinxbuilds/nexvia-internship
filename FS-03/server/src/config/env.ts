@@ -42,17 +42,21 @@ const envSchema = z.object({
   CLOUDFRONT_PRIVATE_KEY_BASE64: z.string().min(1).optional(),
   S3_UPLOAD_URL_TTL_SECONDS: z.coerce.number().int().positive().max(7 * 24 * 3600).default(900),
   CLOUDFRONT_URL_TTL_SECONDS: z.coerce.number().int().positive().default(1800),
+
+  // BullMQ. Redis may be shared with other apps, so every key starts with QUEUE_PREFIX.
+  REDIS_URL: z.url(),
+  QUEUE_PREFIX: z.string().regex(/^[a-z0-9-]+$/, "lowercase letters, digits and dashes only").default("fs03"),
+  // Transcoding worker. The binaries are on PATH in the Docker image.
+  FFMPEG_PATH: z.string().min(1).default("ffmpeg"),
+  FFPROBE_PATH: z.string().min(1).default("ffprobe"),
+  // A PROCESSING asset older than this whose job holds no lock is treated as abandoned
+  // (worker replica killed mid-job). Must exceed the Container Apps Job replica timeout (60 min).
+  TRANSCODE_STUCK_AFTER_MS: z.coerce.number().int().positive().default(70 * 60 * 1000),
 }).superRefine((value, ctx) => {
   if (value.STORAGE_DRIVER !== "s3") return;
-  const required = [
-    "S3_BUCKET",
-    "S3_REGION",
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "CLOUDFRONT_DOMAIN",
-    "CLOUDFRONT_KEY_PAIR_ID",
-    "CLOUDFRONT_PRIVATE_KEY_BASE64",
-  ] as const;
+  // The CloudFront values are checked by the API at start-up (requirePlaybackSigning): the
+  // transcoding worker never signs playback URLs, so it is not given the private key.
+  const required = ["S3_BUCKET", "S3_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"] as const;
   for (const key of required) {
     if (!value[key]) ctx.addIssue({ code: "custom", path: [key], message: "required when STORAGE_DRIVER=s3" });
   }

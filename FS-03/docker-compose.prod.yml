@@ -34,7 +34,7 @@ services:
       timeout: 3s
       retries: 10
 
-  # Not used by the API yet; the BullMQ workers (transcoding, certificates) arrive in P1.
+  # BullMQ queues: the API adds transcode jobs, the worker below runs them.
   redis:
     image: redis:7-alpine
     restart: unless-stopped
@@ -66,6 +66,24 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+
+  # The transcoding worker: same image, its own process (FFmpeg never runs in the API).
+  # In Azure it is a Container Apps Job started per queue backlog (`--exit-when-idle`);
+  # here it simply keeps running.
+  worker:
+    image: fs03-api:local
+    restart: unless-stopped
+    environment:
+      <<: *api-env
+    entrypoint: ["node", "dist/worker.js"]
+    # The image's healthcheck probes the API's HTTP port, which the worker does not open.
+    healthcheck:
+      disable: true
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      api:
         condition: service_healthy
 
   # One-off demo data for this local stack. Runs from the build stage, which still has

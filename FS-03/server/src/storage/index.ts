@@ -14,16 +14,32 @@ function createStorage(): StorageService {
     // which a browser upload of the real file can never match.
     requestChecksumCalculation: "WHEN_REQUIRED",
   });
+  const { CLOUDFRONT_DOMAIN: domain, CLOUDFRONT_KEY_PAIR_ID: keyPairId, CLOUDFRONT_PRIVATE_KEY_BASE64: key } = env;
   return new S3Storage(client, {
     bucket: env.S3_BUCKET!,
     uploadUrlTtlSeconds: env.S3_UPLOAD_URL_TTL_SECONDS,
-    cloudFront: {
-      domain: env.CLOUDFRONT_DOMAIN!,
-      keyPairId: env.CLOUDFRONT_KEY_PAIR_ID!,
-      privateKeyPem: Buffer.from(env.CLOUDFRONT_PRIVATE_KEY_BASE64!, "base64").toString("utf8"),
-      urlTtlSeconds: env.CLOUDFRONT_URL_TTL_SECONDS,
-    },
+    cloudFront:
+      domain && keyPairId && key
+        ? {
+            domain,
+            keyPairId,
+            privateKeyPem: Buffer.from(key, "base64").toString("utf8"),
+            urlTtlSeconds: env.CLOUDFRONT_URL_TTL_SECONDS,
+          }
+        : undefined,
   });
+}
+
+/**
+ * The API signs playback URLs, so with the S3 driver it refuses to start without the
+ * CloudFront settings. (The transcoding worker runs without them.)
+ */
+export function requirePlaybackSigning(): void {
+  if (env.STORAGE_DRIVER !== "s3") return;
+  const missing = (["CLOUDFRONT_DOMAIN", "CLOUDFRONT_KEY_PAIR_ID", "CLOUDFRONT_PRIVATE_KEY_BASE64"] as const).filter((k) => !env[k]);
+  if (missing.length > 0) {
+    throw new Error(`Invalid environment configuration: ${missing.join(", ")} required when STORAGE_DRIVER=s3`);
+  }
 }
 
 /** The active storage driver, chosen by STORAGE_DRIVER (local disk by default). */
@@ -43,4 +59,4 @@ export async function deleteStoredFiles(keys: string[]): Promise<void> {
   }
 }
 
-export type { StorageService } from "./storage.js";
+export type { SignedUrl, StorageService } from "./storage.js";

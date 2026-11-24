@@ -3,6 +3,8 @@ import { assertEditable, findOwnedCourse } from "../../lib/course-access.js";
 import { conflict, unprocessable } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
 import { deleteStoredFiles } from "../../storage/index.js";
+import { assetFileKeys } from "../../storage/storage.js";
+import { PLAYABLE_STATUSES } from "../videos/videos.service.js";
 import type { CreateCourseInput, UpdateCourseInput } from "./instructor.schemas.js";
 
 function slugify(title: string): string {
@@ -26,7 +28,19 @@ export const courseTreeInclude = {
       lessons: {
         orderBy: { position: "asc" },
         include: {
-          video: { select: { id: true, status: true, mimeType: true, sizeBytes: true, originalName: true, uploadedAt: true } },
+          video: {
+            select: {
+              id: true,
+              status: true,
+              mimeType: true,
+              sizeBytes: true,
+              originalName: true,
+              uploadedAt: true,
+              durationSeconds: true,
+              failureReason: true,
+              readyAt: true,
+            },
+          },
           quiz: { select: { id: true, passingScore: true, _count: { select: { questions: true } } } },
         },
       },
@@ -64,11 +78,11 @@ export async function remove(courseId: string, instructorId: string) {
   }
   const videos = await prisma.videoAsset.findMany({
     where: { lesson: { section: { courseId: course.id } } },
-    select: { storageKey: true },
+    select: { storageKey: true, hlsKeys: true },
   });
   // Enrollment -> Course is ON DELETE RESTRICT, so a course with students cannot be removed.
   await prisma.course.delete({ where: { id: course.id } });
-  await deleteStoredFiles(videos.map((v) => v.storageKey));
+  await deleteStoredFiles(videos.flatMap(assetFileKeys));
 }
 
 export interface ReadinessIssue {
@@ -89,7 +103,8 @@ export async function readinessIssues(courseId: string): Promise<ReadinessIssue[
     }
     for (const lesson of section.lessons) {
       const at = { sectionId: section.id, lessonId: lesson.id };
-      if (lesson.type === "VIDEO" && !(lesson.video && ["UPLOADED", "READY"].includes(lesson.video.status))) {
+      // The original upload plays while it is transcoded (or if transcoding failed), so any stored video counts.
+      if (lesson.type === "VIDEO" && !(lesson.video && (PLAYABLE_STATUSES as readonly string[]).includes(lesson.video.status))) {
         issues.push({ ...at, message: `Video lesson "${lesson.title}" has no uploaded video` });
       }
       if (lesson.type === "QUIZ" && !(lesson.quiz && lesson.quiz._count.questions > 0)) {

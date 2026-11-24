@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, open, rename, rm, rmdir, stat } from "node:fs/promises";
+import { copyFile, mkdir, open, rename, rm, rmdir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -35,6 +35,21 @@ export class LocalDiskStorage implements StorageService {
 
   playbackUrl(): null {
     return null;
+  }
+
+  /** Local HLS is served by the API (`/api/lessons/:id/hls/...`), which checks access per request. */
+  hlsPlaybackUrl(): null {
+    return null;
+  }
+
+  async downloadToFile(key: string, filePath: string): Promise<void> {
+    await copyFile(this.pathFor(key), filePath);
+  }
+
+  async uploadFile(key: string, filePath: string): Promise<void> {
+    const finalPath = this.pathFor(key);
+    await mkdir(path.dirname(finalPath), { recursive: true });
+    await copyFile(filePath, finalPath);
   }
 
   async save(key: string, source: Readable): Promise<{ sizeBytes: number }> {

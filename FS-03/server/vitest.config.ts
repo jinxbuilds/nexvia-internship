@@ -22,7 +22,8 @@ export default defineConfig({
     setupFiles: ["tests/setup.ts"],
     // All files share one database, so they run one after another.
     fileParallelism: false,
-    env: { NODE_ENV: "test", DATABASE_URL: testUrl, UPLOADS_DIR: testUploads },
+    // Jobs go to the same Redis as development, under their own key prefix.
+    env: { NODE_ENV: "test", DATABASE_URL: testUrl, UPLOADS_DIR: testUploads, QUEUE_PREFIX: "fs03-test" },
     testTimeout: 30_000,
     hookTimeout: 60_000,
   },

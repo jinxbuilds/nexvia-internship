@@ -1,5 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { Readable } from "node:stream";
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { S3Storage } from "../src/storage/s3.js";
 
 /**
@@ -19,7 +20,7 @@ export const cloudFrontKeys = generateKeyPairSync("rsa", {
   privateKeyEncoding: { type: "pkcs1", format: "pem" },
 });
 
-export const objects = new Map<string, { body: Buffer; contentType: string }>();
+export const objects = new Map<string, { body: Buffer; contentType: string; cacheControl?: string }>();
 
 const missing = () => Object.assign(new Error("NotFound"), { name: "NotFound", $metadata: { httpStatusCode: 404 } });
 
@@ -40,7 +41,15 @@ client.send = (async (command: unknown) => {
     if (!obj) throw missing();
     const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(command.input.Range ?? "") ?? [];
     const body = start === undefined ? obj.body : obj.body.subarray(Number(start), Number(end) + 1);
-    return { Body: { transformToByteArray: async () => new Uint8Array(body) } };
+    // Like the SDK's Node.js body: a readable stream that can also be read in one go.
+    return { Body: Object.assign(Readable.from([body]), { transformToByteArray: async () => new Uint8Array(body) }) };
+  }
+  if (command instanceof PutObjectCommand) {
+    const input = command.input;
+    const chunks: Buffer[] = [];
+    for await (const chunk of input.Body as Readable) chunks.push(Buffer.from(chunk));
+    objects.set(input.Key!, { body: Buffer.concat(chunks), contentType: input.ContentType!, cacheControl: input.CacheControl });
+    return {};
   }
   if (command instanceof DeleteObjectCommand) {
     objects.delete(command.input.Key!);
