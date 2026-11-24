@@ -40,18 +40,18 @@ const ALL_PERMISSIONS: Record<Role, Permission[]> = {
     "workspace:read", "workspace:update", "workspace:delete", "member:read", "member:manage",
     "project:read", "project:write", "board:read", "board:write", "workflow:write", "sprint:read", "sprint:write",
     "issue:read", "issue:write", "issue:delete", "comment:read", "comment:write", "comment:moderate",
-    "attachment:read", "attachment:write", "attachment:moderate", "audit:read",
+    "attachment:read", "attachment:write", "attachment:moderate", "audit:read", "report:read", "webhook:manage",
   ],
   ADMIN: [
     "workspace:read", "member:read", "member:manage", "project:read", "project:write", "board:read",
     "board:write", "workflow:write", "sprint:read", "sprint:write", "issue:read", "issue:write", "issue:delete",
     "comment:read", "comment:write", "comment:moderate", "attachment:read", "attachment:write",
-    "attachment:moderate", "audit:read",
+    "attachment:moderate", "audit:read", "report:read", "webhook:manage",
   ],
   MEMBER: ["workspace:read", "member:read", "project:read", "board:read", "sprint:read", "issue:read", "issue:write",
-    "comment:read", "comment:write", "attachment:read", "attachment:write"],
+    "comment:read", "comment:write", "attachment:read", "attachment:write", "report:read"],
   VIEWER: ["workspace:read", "member:read", "project:read", "board:read", "sprint:read", "issue:read", "comment:read",
-    "attachment:read"],
+    "attachment:read", "report:read"],
 };
 
 export function workspace(role: Role = "OWNER"): Workspace {

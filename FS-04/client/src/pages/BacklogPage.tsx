@@ -2,7 +2,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
-import { useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import { z } from "zod";
 import { errorMessage } from "../api/client";
 import { issueApi, keys, projectApi, sprintApi } from "../api/endpoints";
@@ -398,7 +398,12 @@ export function BacklogPage() {
                     <span className="font-medium">{s.name}</span>{" "}
                     <span className="text-slate-500">
                       · completed {formatDate(s.completedAt)} · {s._count?.issues ?? 0} issues
-                    </span>
+                    </span>{" "}
+                    {can("report:read") && (
+                      <Link to={`/w/${slug}/reports?sprint=${s.id}`} className="font-medium text-indigo-600 hover:underline">
+                        View report
+                      </Link>
+                    )}
                   </li>
                 ))}
               </ul>

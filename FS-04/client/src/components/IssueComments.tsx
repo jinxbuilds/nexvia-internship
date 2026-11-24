@@ -73,7 +73,8 @@ export function IssueComments({ issueId }: { issueId: string }) {
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
           />
-          <div className="flex justify-end">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs text-slate-500">Mention a member with @ and their email, e.g. @dana@example.com.</p>
             <Button type="submit" disabled={!draft.trim() || create.isPending}>
               {create.isPending ? "Posting…" : "Comment"}
             </Button>

@@ -1,5 +1,6 @@
-import { api } from "./client";
+import { api, apiBase } from "./client";
 import type {
+  AppNotification,
   Attachment,
   AuditEntry,
   Board,
@@ -16,9 +17,15 @@ import type {
   Project,
   Role,
   Sprint,
+  SprintReport,
+  SprintReportSummary,
   StatusCategory,
   UploadTarget,
   User,
+  Webhook,
+  WebhookDelivery,
+  WebhookEvent,
+  WeeklySummary,
   Workflow,
   Workspace,
   WorkspaceSummary,
@@ -45,6 +52,13 @@ export const keys = {
   audit: (slug: string, entityType: string) => ["w", slug, "audit", entityType] as const,
   comments: (slug: string, issueId: string) => ["w", slug, "comments", issueId] as const,
   attachments: (slug: string, issueId: string) => ["w", slug, "attachments", issueId] as const,
+  notifications: (slug: string) => ["w", slug, "notifications"] as const,
+  unreadCount: (slug: string) => ["w", slug, "notifications", "unread"] as const,
+  webhooks: (slug: string) => ["w", slug, "webhooks"] as const,
+  deliveries: (slug: string, webhookId: string) => ["w", slug, "webhooks", webhookId, "deliveries"] as const,
+  sprintReports: (slug: string) => ["w", slug, "reports", "sprints"] as const,
+  sprintReport: (slug: string, sprintId: string) => ["w", slug, "reports", "sprints", sprintId] as const,
+  weekly: (slug: string) => ["w", slug, "reports", "weekly"] as const,
 };
 
 // --- auth ---
@@ -177,4 +191,43 @@ export const sprintApi = {
 export const auditApi = {
   list: (slug: string, query: { entityType?: string; before?: string; limit?: number }) =>
     api<{ data: AuditEntry[]; nextBefore: string | null }>(`${w(slug)}/audit-log`, { query }),
+};
+
+// --- notifications (always the signed-in user's own) ---
+export const notificationApi = {
+  list: (slug: string, query: { unread?: boolean; cursor?: string; limit?: number } = {}) =>
+    api<{ data: AppNotification[]; nextCursor: string | null }>(`${w(slug)}/notifications`, { query }),
+  unreadCount: (slug: string) => api<{ count: number }>(`${w(slug)}/notifications/unread-count`),
+  markRead: (slug: string, notificationId: string) =>
+    api<AppNotification>(`${w(slug)}/notifications/${notificationId}/read`, { method: "POST", body: {} }),
+  markAllRead: (slug: string) =>
+    api<{ updated: number }>(`${w(slug)}/notifications/read-all`, { method: "POST", body: {} }),
+};
+
+// --- webhooks (OWNER / ADMIN) ---
+export const webhookApi = {
+  list: (slug: string) => api<{ data: Webhook[]; events: WebhookEvent[] }>(`${w(slug)}/webhooks`),
+  /** The response carries the signing secret, which the server never returns again. */
+  create: (slug: string, body: { url: string; events: WebhookEvent[] }) =>
+    api<Webhook & { secret: string }>(`${w(slug)}/webhooks`, { method: "POST", body }),
+  update: (slug: string, webhookId: string, body: { url?: string; events?: WebhookEvent[]; enabled?: boolean }) =>
+    api<Webhook>(`${w(slug)}/webhooks/${webhookId}`, { method: "PATCH", body }),
+  remove: (slug: string, webhookId: string) => api<void>(`${w(slug)}/webhooks/${webhookId}`, { method: "DELETE" }),
+  rotateSecret: (slug: string, webhookId: string) =>
+    api<{ secret: string }>(`${w(slug)}/webhooks/${webhookId}/rotate-secret`, { method: "POST", body: {} }),
+  ping: (slug: string, webhookId: string) =>
+    api<WebhookDelivery>(`${w(slug)}/webhooks/${webhookId}/test`, { method: "POST", body: {} }),
+  deliveries: (slug: string, webhookId: string) =>
+    api<{ data: WebhookDelivery[] }>(`${w(slug)}/webhooks/${webhookId}/deliveries`),
+};
+
+// --- reports ---
+export const reportApi = {
+  sprints: (slug: string, query: { projectId?: string } = {}) =>
+    api<{ data: SprintReportSummary[] }>(`${w(slug)}/reports/sprints`, { query }),
+  sprint: (slug: string, sprintId: string) => api<SprintReport>(`${w(slug)}/reports/sprints/${sprintId}`),
+  /** Absolute URL of the CSV file; the server sends it as an attachment. */
+  sprintCsvUrl: (slug: string, sprintId: string) =>
+    new URL(`/api${w(slug)}/reports/sprints/${sprintId}/csv`, apiBase()).toString(),
+  weekly: (slug: string) => api<{ data: WeeklySummary[] }>(`${w(slug)}/reports/weekly`),
 };
