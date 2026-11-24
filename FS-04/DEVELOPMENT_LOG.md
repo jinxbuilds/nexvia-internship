@@ -49,8 +49,8 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 | Comments (Markdown rendered sanitised, images shown as links, edited marker, newest-first pagination, per-role rules; audited) | Completed and tested |
 | Attachments (S3 presigned upload/download, confirm step, tenant key layout, stale-upload sweep, local driver; audited) | Completed and tested (in production since 2026-11-23) |
 | Invitations (email invite flow; model `Invitation`) | Planned |
-| Webhooks (HMAC-SHA256 over timestamp.body, 5 attempts with exponential backoff, delivery log, auto-disable after 5 failed deliveries, SSRF guard with pinned DNS, encrypted secrets; settings page) — BullMQ | Completed and tested (locally; not deployed yet) |
-| Background jobs: in-app notifications (assigned, comment, @mention, sprint started/completed; bell), sprint reports + CSV, weekly summary (Mondays 00:00 UTC), hourly maintenance — BullMQ + transactional outbox | Completed and tested (locally; not deployed yet) |
+| Webhooks (HMAC-SHA256 over timestamp.body, 5 attempts with exponential backoff, delivery log, auto-disable after 5 failed deliveries, SSRF guard with pinned DNS, encrypted secrets; settings page) — BullMQ | Completed and tested (in production since 2026-11-24) |
+| Background jobs: in-app notifications (assigned, comment, @mention, sprint started/completed; bell), sprint reports + CSV, weekly summary (Mondays 00:00 UTC), hourly maintenance — BullMQ + transactional outbox | Completed and tested (in production since 2026-11-24) |
 | Stripe Billing in test mode + plan limits (Free: 2 projects, 5 members) | Planned |
 | Production API image (multi-stage, non-root, healthcheck, `prisma migrate deploy` on start) + `docker-compose.prod.yml` | Completed and tested |
 | Client production config: `VITE_API_BASE_URL`, `vercel.json` (`/api/*` rewrite + SPA fallback) | Partially implemented (backend host in `vercel.json` is a placeholder until the API is deployed) |
@@ -161,27 +161,28 @@ Production stack, set up 2026-11-21. Secret **values** live only in the git-igno
 | Network | VNet `vnet-nexvia` (10.20.0.0/16), subnet `snet-cae` (10.20.0.0/27, delegated to `Microsoft.App/environments`) | needed for internal TCP ingress (Redis, later) |
 | Container Apps environment | `cae-nexvia`, workload profiles, Consumption profile only | default domain `salmonsea-d02a89f1.southeastasia.azurecontainerapps.io` |
 | API | Container App `ca-fs04-api`, external ingress → port 4000, 0.5 vCPU / 1 GiB, min 1 / max 2 replicas | https://ca-fs04-api.salmonsea-d02a89f1.southeastasia.azurecontainerapps.io |
-| Image | `ghcr.io/jinxbuilds/nexvia-fs04-api:<git sha>`, public package | current tag `881e438673232f57856c6d9257afcae84085c600` (2026-11-23; first deployed tag `dd0ce79705c259b8ddbc40819a3f2e97040af81d`) |
+| Image | `ghcr.io/jinxbuilds/nexvia-fs04-api:<git sha>`, public package | current tag `438ed2caa4cd500e4f297683ee1dd86e980ec0d7` (2026-11-24, digest `sha256:816d6d77…`; previous `881e438…` 2026-11-23; first deployed tag `dd0ce79705c259b8ddbc40819a3f2e97040af81d`) |
 | Attachments | S3 bucket `nexvia-fs04-attachments-048d03` (**ap-southeast-2**), IAM user `nexvia-fs04-app` | see the attachments entry in the log |
 | Database | Neon free, AWS **ap-southeast-1**, database `neondb` | pooled URL for the API, direct URL for migrations and the seed |
 | Budget | `budget-nexvia-20`: $20/month (Nov 2026 – May 2027), alerts at 80 % and 100 % actual, 100 % forecast, sent to the subscription Owner role | subscription scope |
 | Source | private GitHub repo `jinxbuilds/nexvia-internship`, branch `main` | — |
 
 **Container App configuration**
-- Secrets: `database-url`, `direct-database-url`, `jwt-secret`, `aws-access-key-id`, `aws-secret-access-key` (the last two added 2026-11-23).
-- Environment variables: `NODE_ENV=production`, `PORT=4000`, `TRUST_PROXY_HOPS=2`, `DATABASE_URL` (secretref `database-url`, pooled), `DIRECT_DATABASE_URL` (secretref `direct-database-url`), `JWT_SECRET` (secretref `jwt-secret`, newly generated for production), `STORAGE_DRIVER=s3`, `S3_BUCKET=nexvia-fs04-attachments-048d03`, `S3_REGION=ap-southeast-2`, `AWS_ACCESS_KEY_ID` (secretref `aws-access-key-id`), `AWS_SECRET_ACCESS_KEY` (secretref `aws-secret-access-key`). The URL lifetimes use the defaults (upload 300 s, download 60 s).
+- Secrets: `database-url`, `direct-database-url`, `jwt-secret`, `aws-access-key-id`, `aws-secret-access-key` (the last two added 2026-11-23), `redis-url`, `webhook-secret-key` (both added 2026-11-24). `redis-url` points at `ca-redis:6379` (internal TCP ingress, short name, the same form `ca-fs03-api` uses) with the password from `FS-03/.env.production.local`.
+- Environment variables: `NODE_ENV=production`, `PORT=4000`, `TRUST_PROXY_HOPS=2`, `DATABASE_URL` (secretref `database-url`, pooled), `DIRECT_DATABASE_URL` (secretref `direct-database-url`), `JWT_SECRET` (secretref `jwt-secret`, newly generated for production), `STORAGE_DRIVER=s3`, `S3_BUCKET=nexvia-fs04-attachments-048d03`, `S3_REGION=ap-southeast-2`, `AWS_ACCESS_KEY_ID` (secretref `aws-access-key-id`), `AWS_SECRET_ACCESS_KEY` (secretref `aws-secret-access-key`). The URL lifetimes use the defaults (upload 300 s, download 60 s). Since 2026-11-24 also `REDIS_URL` (secretref `redis-url`), `WEBHOOK_SECRET_KEY` (secretref `webhook-secret-key`, newly generated for production) and `QUEUE_PREFIX=fs04`; `JOBS_ENABLED` uses its default (true), so both replicas run the workers.
 - Probes: **startup** HTTP `GET /api/health` (checks the database once per start; 5 s period, up to 30 failures for a Neon cold start); **liveness** TCP 4000 every 30 s; **readiness** TCP 4000 every 10 s. Liveness and readiness deliberately do not touch the database, so Neon free can suspend when idle; an always-on DB probe would use about 180 of the 100 free compute-hours a month.
-- Start-up: `docker-entrypoint.sh` runs `prisma migrate deploy` over `DIRECT_DATABASE_URL`, then starts the API. The first start applied `20261120174918_init`; revision `ca-fs04-api--0000001` (2026-11-23) applied `20261122135945_comments` and `20261122140814_attachments`.
+- Start-up: `docker-entrypoint.sh` runs `prisma migrate deploy` over `DIRECT_DATABASE_URL`, then starts the API. The first start applied `20261120174918_init`; revision `ca-fs04-api--0000001` (2026-11-23) applied `20261122135945_comments` and `20261122140814_attachments`. Revision `ca-fs04-api--0000002` (2026-11-24) applied `20261124064025_domain_events`, `20261124070131_notifications`, `20261124084016_webhooks` and `20261124085337_sprint_reports` (all additive).
+- Background jobs (since 2026-11-24): the BullMQ workers run inside `ca-fs04-api` (both replicas) against the shared `ca-redis` (`maxmemory 200mb`, `noeviction`, no persistence); every FS-04 key starts with `fs04:`, FS-03 uses `fs03:`. Finished jobs are kept 1 day (failed 7 days), at most 1,000 per queue. No separate worker app.
 
-**Local-only values** (`FS-04/.env.production.local`, git-ignored): `DATABASE_URL`, `DIRECT_DATABASE_URL`, `JWT_SECRET`, `SEED_USER_PASSWORD`, `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`.
+**Local-only values** (`FS-04/.env.production.local`, git-ignored): `DATABASE_URL`, `DIRECT_DATABASE_URL`, `JWT_SECRET`, `SEED_USER_PASSWORD`, `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `REDIS_URL`, `WEBHOOK_SECRET_KEY`.
 
 **Not deployed (yet)**
-- BullMQ jobs (notifications, webhooks, reports, maintenance): **Planned** for deployment. The plan reuses the existing `ca-redis` Container App (shared with FS-03, internal TCP ingress, no persistence) with `QUEUE_PREFIX=fs04`, and adds the secrets `redis-url` and `webhook-secret-key` to `ca-fs04-api`.
 - CI/CD deployment from GitHub Actions: **Planned**. A service principal scoped to `rg-nexvia` (Contributor) can be created on this subscription; the test principal was deleted again.
 
 **Operational notes**
 - Vercel Hobby only builds commits whose author is the Vercel account's GitHub user. Earlier commits are linked to another GitHub account (the global git email), so this repository now sets a repo-local `user.email` (the jinxbuilds GitHub noreply address). History was not rewritten.
 - `az` from Git Bash: set `MSYS_NO_PATHCONV=1`, otherwise resource IDs such as `/subscriptions/...` are rewritten into Windows paths.
+- `az containerapp logs show` can crash with `UnicodeEncodeError: 'charmap'` on Prisma's tree characters (Windows console encoding). `az.cmd` runs Python in isolated mode, so `PYTHONIOENCODING` is ignored; call the CLI's Python with UTF-8 mode instead: `"C:/Program Files/Microsoft SDKs/Azure/CLI2/python.exe" -X utf8 -IBm azure.cli containerapp logs show ...`.
 - Seeding production from a developer machine: run with `NODE_ENV=development`, the direct URL and `DB_TRANSACTION_TIMEOUT_MS=30000` (about 68 ms per round trip to Singapore).
 
 **Production verification (2026-11-21), Completed and tested.** The first Vercel build (commit `a709184`) succeeded. A script then made one request per feature through `https://nexvia-internship.vercel.app/api/...` (the first Vercel project, since removed), using the seeded accounts: **23/23 checks passed.**
@@ -450,4 +451,47 @@ Branch `feat/fs04-jobs`, five commits. Each one passed the full server and clien
   - The webhooks page showed the server's refusal of `https://169.254.169.254/latest`.
   - The bell's empty state rendered. No unexpected console errors.
   - Not checked by hand: a live ping to an outside receiver and a notification between two real accounts (both covered by the automated tests).
-- **Status:** webhooks and background jobs are **Completed and tested** locally. Not deployed yet (see "Not deployed (yet)").
+- **Status:** webhooks and background jobs are **Completed and tested** locally; deployed the same day (next entry).
+
+### 2026-11-24 — P1 deployed: background jobs, notifications, webhooks, reports
+
+- **Merge:** fetched `origin/main` (one new FS-03 docs commit, `473ecfe`), fast-forwarded local `main` to it, then merged `feat/fs04-jobs` with `--no-ff` as `438ed2c`. No conflicts.
+- **Tests on the merge commit:** FS-04 server 168/168, FS-04 client 55/55, FS-03 server 111/111, FS-03 client 57/57.
+  - FS-03's local `node_modules` predated its BullMQ and hls.js commits. `npm ci` from the lockfiles fixed the "Cannot find package 'bullmq'" and "Failed to resolve import 'hls.js/light'" load errors. No files changed.
+  - The first FS-04 server run had two 30 s timeouts (`auth` session state, `workflows` editor). Two clean re-runs followed (83 s each). Recorded as a one-off on this machine, not investigated further.
+- **Local smoke test (`docker-compose.prod.yml`) on the volume from the earlier smoke test** (it only had `init`):
+  - all six newer migrations applied; health 200;
+  - four workers connected (notifications, webhooks, reports, maintenance);
+  - `hourly-maintenance` registered (next run on the hour), `weekly-summary` registered (next run Monday 00:00 UTC);
+  - all Redis keys under `fs04:`;
+  - an `issue.created` outbox row was dispatched and the webhooks worker completed its job;
+  - a webhook to `10.0.0.1` was refused;
+  - `SIGTERM` gave a clean stop (exit 0).
+- **Image:** `ghcr.io/jinxbuilds/nexvia-fs04-api:438ed2caa4cd500e4f297683ee1dd86e980ec0d7` (835 MB locally; it was 790 MB before BullMQ/ioredis). The user pushed it. Checked anonymously: the tag is listed, the index digest `sha256:816d6d77…` equals the local image, and it includes `linux/amd64`.
+- **`ca-fs04-api`:**
+  - A script added the secrets `redis-url` and `webhook-secret-key`, values never printed, and saved both values in `FS-04/.env.production.local` first.
+  - It calls the Azure CLI's Python directly, so `cmd.exe` cannot alter special characters in the secrets.
+  - One update set the image, `REDIS_URL`, `WEBHOOK_SECRET_KEY` and `QUEUE_PREFIX=fs04`.
+  - Revision `ca-fs04-api--0000002` is healthy with 100 % of the traffic. It applied the four migrations to Neon at 13:40 UTC and logged "background job schedulers registered", with no warnings or errors.
+  - `ca-fs03-api` stayed healthy.
+- **Frontend:** pushed `main` (`473ecfe..438ed2c`). Vercel served the new bundle about 20 s later.
+- **Production check** (`node scripts/check-jobs-prod.mjs`, through https://nexvia-fs04-jinx.vercel.app, throwaway `@example.test` users and workspace): **39/39 passed.**
+  - **Webhooks:**
+    - The secret is returned on create only, never by GET. MEMBER gets 403.
+    - Refused with 400 `UNSAFE_WEBHOOK_URL`: `169.254.169.254`, `10.0.0.1`, `168.63.129.16`, `[::1]`, and plain `http://` in production.
+    - A test ping to `https://httpbin.org/post` succeeded (200, 684 ms, 1 attempt). `issue.created` and `sprint.completed` were also delivered with 200.
+    - Webhook creation is in the audit log.
+  - **Notifications:**
+    - The member was notified of the assignment, the `@email` mention (which replaced the comment notification), sprint start and sprint completion.
+    - The actor got none. Unread count 2, then mark one read, then mark all read gave 0.
+    - Another member's notification and a non-member both got 404.
+  - **Sprint report:** 2 issues committed (3 + 5 pts), one more (2 pts) added after start, two moved to Done, completed with the rest going to the backlog. The report showed:
+    - committed 8 pts / 2 issues, completed 5 / 2, carried over 5 / 1 (to the backlog), added after start 2 / 1, 3 issues listed;
+    - the member downloaded the CSV (`text/csv`, attachment); a non-member got 404;
+    - the weekly summaries endpoint returned 200.
+  - **Clean-up:** both throwaway workspaces were deleted (204). The three accounts remain, because there is no account deletion yet.
+- **Not verified in production:**
+  - Redis keys could not be listed from outside the environment (`ca-redis` has internal ingress only). The `fs04:` prefix is verified locally and by configuration.
+  - The first `weekly-summary` run is due Monday 30 Nov 00:00 UTC.
+  - Auto-disable after 5 failed deliveries was not forced in production (covered by the server tests).
+- **Status:** webhooks and background jobs are **Completed and tested** in production.
