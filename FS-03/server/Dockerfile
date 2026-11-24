@@ -19,7 +19,7 @@ FROM node:26-alpine AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 
-# FFmpeg for the P1 transcoding worker (HLS output). Not used by the P0 API yet.
+# FFmpeg for the transcoding worker (`node dist/worker.js`), which runs from this same image.
 RUN apk add --no-cache ffmpeg
 
 COPY package.json package-lock.json ./

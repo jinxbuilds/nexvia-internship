@@ -1,5 +1,6 @@
 import { afterAll, beforeEach } from "vitest";
 import { prisma } from "../src/lib/prisma.js";
+import { closeTranscodeQueue, transcodeQueue } from "../src/queue/transcode-queue.js";
 
 const TABLES = [
   "QuizAttempt",
@@ -17,8 +18,10 @@ const TABLES = [
 
 beforeEach(async () => {
   await prisma.$executeRawUnsafe(`TRUNCATE ${TABLES.map((t) => `"${t}"`).join(", ")} CASCADE`);
+  await transcodeQueue().obliterate({ force: true });
 });
 
 afterAll(async () => {
+  await closeTranscodeQueue();
   await prisma.$disconnect();
 });

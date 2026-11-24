@@ -47,6 +47,7 @@ describe("lesson access", () => {
     const video = await student.agent.get(`/api/lessons/${lessons.video}`);
     expect(video.body.video).toEqual({ status: "UPLOADED", mimeType: "video/mp4", streamUrl: `/api/lessons/${lessons.video}/video`,
       streamExpiresAt: null,
+      hlsUrl: null,
     });
   });
 

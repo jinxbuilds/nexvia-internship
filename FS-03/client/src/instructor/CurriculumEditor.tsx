@@ -232,8 +232,17 @@ function SectionCard({
 
 function lessonStatus(lesson: TreeLesson): { text: string; tone: string } | null {
   if (lesson.type === "VIDEO") {
-    if (lesson.video?.status === "UPLOADED" || lesson.video?.status === "READY") return { text: "Video ready", tone: "bg-emerald-100 text-emerald-800" };
-    return { text: "No video", tone: "bg-amber-100 text-amber-800" };
+    switch (lesson.video?.status) {
+      case "READY":
+        return { text: "Video ready", tone: "bg-emerald-100 text-emerald-800" };
+      case "UPLOADED":
+      case "PROCESSING":
+        return { text: "Processing…", tone: "bg-sky-100 text-sky-800" };
+      case "FAILED":
+        return { text: "Processing failed", tone: "bg-red-100 text-red-800" };
+      default:
+        return { text: "No video", tone: "bg-amber-100 text-amber-800" };
+    }
   }
   if (lesson.type === "QUIZ") {
     const n = lesson.quiz?._count.questions ?? 0;

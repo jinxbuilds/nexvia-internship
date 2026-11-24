@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { instructor } from "../api/endpoints";
-import type { TreeLesson } from "../api/types";
+import type { TreeLesson, VideoAssetInfo } from "../api/types";
 import { Alert, Button, ProgressBar, errorMessage } from "../components/ui";
-import { formatBytes, formatDate } from "../lib/format";
+import { formatBytes, formatDate, formatDuration } from "../lib/format";
 
 const ACCEPTED = ["video/mp4", "video/webm"];
 
@@ -75,7 +75,7 @@ export function VideoUpload({ lesson, locked, onUploaded }: { lesson: TreeLesson
   }
 
   const video = lesson.video;
-  const hasVideo = video && (video.status === "UPLOADED" || video.status === "READY");
+  const hasVideo = video && video.status !== "AWAITING_UPLOAD";
 
   return (
     <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
@@ -87,6 +87,8 @@ export function VideoUpload({ lesson, locked, onUploaded }: { lesson: TreeLesson
       ) : (
         <p className="text-sm text-slate-600">No video uploaded yet. MP4 or WebM.</p>
       )}
+
+      {hasVideo && <ProcessingStatus video={video} locked={locked} onRetried={onUploaded} />}
 
       {state.phase === "uploading" && (
         <div className="space-y-1">
@@ -113,6 +115,50 @@ export function VideoUpload({ lesson, locked, onUploaded }: { lesson: TreeLesson
           </Button>
         </>
       )}
+    </div>
+  );
+}
+
+/** Where the uploaded video is in transcoding. The builder refetches while it is pending. */
+function ProcessingStatus({ video, locked, onRetried }: { video: VideoAssetInfo; locked: boolean; onRetried: () => Promise<unknown> }) {
+  const [retry, setRetry] = useState<{ busy: boolean; error: unknown }>({ busy: false, error: null });
+  async function onRetry() {
+    setRetry({ busy: true, error: null });
+    try {
+      await instructor.retryTranscode(video.id);
+      await onRetried();
+      setRetry({ busy: false, error: null });
+    } catch (err) {
+      setRetry({ busy: false, error: err });
+    }
+  }
+
+  if (video.status === "UPLOADED" || video.status === "PROCESSING") {
+    return (
+      <p role="status" className="text-sm text-slate-600">
+        <span className="font-medium">Processing…</span> Converting to streaming formats (360p and 720p). Learners see the original upload until this finishes.
+      </p>
+    );
+  }
+  if (video.status === "READY") {
+    return (
+      <p role="status" className="text-sm text-emerald-700">
+        Ready for streaming{video.durationSeconds != null ? ` · ${formatDuration(Math.round(video.durationSeconds))}` : ""}.
+      </p>
+    );
+  }
+  if (video.status !== "FAILED") return null;
+  return (
+    <div className="space-y-2">
+      <Alert tone="error">
+        Processing failed{video.failureReason ? `: ${video.failureReason}` : "."} Learners still get the original upload.
+      </Alert>
+      {!locked && (
+        <Button variant="secondary" busy={retry.busy} onClick={() => void onRetry()}>
+          Retry processing
+        </Button>
+      )}
+      {retry.error !== null && <Alert tone="error">{errorMessage(retry.error)}</Alert>}
     </div>
   );
 }

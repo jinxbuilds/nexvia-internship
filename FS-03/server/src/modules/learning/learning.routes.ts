@@ -17,6 +17,8 @@ export const lessonsRouter = Router();
 lessonsRouter.use(requireAuth);
 lessonsRouter.get("/:lessonId", c.lesson);
 lessonsRouter.get("/:lessonId/video", videos.stream);
+lessonsRouter.get("/:lessonId/hls/:file", videos.hlsFile);
+lessonsRouter.get("/:lessonId/hls/:rendition/:file", videos.hlsFile);
 lessonsRouter.put("/:lessonId/progress", c.saveVideoPosition);
 lessonsRouter.post("/:lessonId/complete", c.completeLesson);
 lessonsRouter.get("/:lessonId/quiz", c.getQuiz);

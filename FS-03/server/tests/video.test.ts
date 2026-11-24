@@ -202,6 +202,6 @@ describe("video playback with HTTP Range", () => {
     const lesson = await videoLesson(instructor);
     expect((await instructor.agent.get(`/api/lessons/${lesson.id}/video`)).status).toBe(404);
     const detail = await instructor.agent.get(`/api/lessons/${lesson.id}`);
-    expect(detail.body.video).toEqual({ status: null, mimeType: null, streamUrl: null, streamExpiresAt: null });
+    expect(detail.body.video).toEqual({ status: null, mimeType: null, streamUrl: null, streamExpiresAt: null, hlsUrl: null });
   });
 });

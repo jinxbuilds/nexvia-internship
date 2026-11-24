@@ -20,6 +20,8 @@ import { env } from "../src/config/env.js";
 import type { CourseLevel, Role } from "../src/generated/prisma/client.js";
 import { prisma } from "../src/lib/prisma.js";
 import { deleteStoredFiles, storage } from "../src/storage/index.js";
+import { assetFileKeys } from "../src/storage/storage.js";
+import { closeTranscodeQueue } from "../src/queue/transcode-queue.js";
 import { removeOrphanedFiles } from "../src/storage/orphans.js";
 import { detectVideoType, SIGNATURE_LENGTH, type VideoMimeType } from "../src/storage/video-signature.js";
 import * as catalog from "../src/modules/catalog/catalog.service.js";
@@ -68,13 +70,13 @@ async function reset() {
   const demoCourses = { instructor: demoUsers };
   const files = await prisma.videoAsset.findMany({
     where: { lesson: { section: { course: demoCourses } } },
-    select: { storageKey: true },
+    select: { storageKey: true, hlsKeys: true },
   });
   // Enrollment -> Course is RESTRICT, so enrollments go first.
   await prisma.enrollment.deleteMany({ where: { course: demoCourses } });
   await prisma.course.deleteMany({ where: demoCourses });
   await prisma.user.deleteMany({ where: demoUsers });
-  await deleteStoredFiles(files.map((f) => f.storageKey));
+  await deleteStoredFiles(files.flatMap(assetFileKeys));
 }
 
 /**
@@ -84,8 +86,8 @@ async function reset() {
  */
 async function sweepOrphanedUploads() {
   if (storage.driver !== "LOCAL") return;
-  const assets = await prisma.videoAsset.findMany({ where: { driver: "LOCAL" }, select: { storageKey: true } });
-  const result = await removeOrphanedFiles(env.UPLOADS_DIR, assets.map((a) => a.storageKey));
+  const assets = await prisma.videoAsset.findMany({ where: { driver: "LOCAL" }, select: { storageKey: true, hlsKeys: true } });
+  const result = await removeOrphanedFiles(env.UPLOADS_DIR, assets.flatMap(assetFileKeys));
   const mb = (result.removedBytes / 1024 ** 2).toFixed(1);
   console.log(`Uploads: removed ${result.removedFiles} unreferenced file(s) (${mb} MB), kept ${result.keptFiles} referenced by video assets.`);
 }
@@ -267,7 +269,7 @@ async function main() {
   for (const user of [admin, ...instructors, ...students]) console.log(`  ${user.role.padEnd(10)} ${user.email}`);
   console.log("Courses:");
   for (const c of created) console.log(`  ${c.plan.outcome.padEnd(14)} ${c.plan.priceCents ? `$${(c.plan.priceCents / 100).toFixed(2)}` : "free"}\t${c.plan.title}`);
-  console.log(video ? `Video lessons use ${video.filePath}` : "SEED_VIDEO_PATH not set: published courses have no video lessons.");
+  console.log(video ? `Video lessons use ${video.filePath} (queued for transcoding; run \`npm run worker\`)` : "SEED_VIDEO_PATH not set: published courses have no video lessons.");
   console.log(`Enrollments: ${await prisma.enrollment.count({ where: { user: { email: { endsWith: `@${DEMO_DOMAIN}` } } } })}`);
   await sweepOrphanedUploads();
 }
@@ -277,4 +279,7 @@ main()
     console.error(err);
     process.exitCode = 1;
   })
-  .finally(() => prisma.$disconnect());
+  .finally(async () => {
+    await closeTranscodeQueue();
+    await prisma.$disconnect();
+  });

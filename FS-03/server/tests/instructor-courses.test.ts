@@ -1,5 +1,6 @@
 import request from "supertest";
 import { describe, expect, it } from "vitest";
+import { prisma } from "../src/lib/prisma.js";
 import { addLesson, addSection, app, createAdmin, createCourse, registerUser, saveQuiz, uploadVideo } from "./helpers.js";
 
 describe("instructor courses: roles and ownership", () => {
@@ -159,6 +160,19 @@ describe("submission", () => {
     ]);
     for (const res of edits) expect(res.status).toBe(409);
     expect((await instructor.agent.post(`/api/instructor/courses/${course.id}/submit`)).status).toBe(409);
+  });
+
+  it("accepts a video that is still processing or whose processing failed (the original plays)", async () => {
+    for (const status of ["PROCESSING", "FAILED"] as const) {
+      const instructor = await registerUser("INSTRUCTOR");
+      const course = await createCourse(instructor);
+      const section = await addSection(instructor, course.id);
+      const video = await addLesson(instructor, section.id, "VIDEO");
+      const { assetId } = await uploadVideo(instructor, video.id);
+      await prisma.videoAsset.update({ where: { id: assetId }, data: { status } });
+      const submitted = await instructor.agent.post(`/api/instructor/courses/${course.id}/submit`);
+      expect(submitted.status, status).toBe(200);
+    }
   });
 
   it("deletes a draft course", async () => {

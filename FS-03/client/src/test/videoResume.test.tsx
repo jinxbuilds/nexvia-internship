@@ -195,12 +195,12 @@ describe("VideoLesson (API)", () => {
     server.use(
       http.get("/api/lessons/l-video", () =>
         HttpResponse.json(
-          videoLesson({ video: { status: "UPLOADED", mimeType: "video/mp4", streamUrl: fresh, streamExpiresAt: new Date(Date.now() + 1_800_000).toISOString() } }),
+          videoLesson({ video: { status: "UPLOADED", mimeType: "video/mp4", hlsUrl: null, streamUrl: fresh, streamExpiresAt: new Date(Date.now() + 1_800_000).toISOString() } }),
         ),
       ),
     );
     const { video } = renderVideo(
-      videoLesson({ video: { status: "UPLOADED", mimeType: "video/mp4", streamUrl: expired, streamExpiresAt: new Date(Date.now() - 1000).toISOString() } }),
+      videoLesson({ video: { status: "UPLOADED", mimeType: "video/mp4", hlsUrl: null, streamUrl: expired, streamExpiresAt: new Date(Date.now() - 1000).toISOString() } }),
       false,
     );
     expect(video.getAttribute("src")).toBe(expired);
@@ -217,7 +217,7 @@ describe("VideoLesson (API)", () => {
     progressApi();
     const { video } = renderVideo(
       videoLesson({
-        video: { status: "UPLOADED", mimeType: "video/mp4", streamUrl: "https://media.example.test/x", streamExpiresAt: new Date(Date.now() + 1_800_000).toISOString() },
+        video: { status: "UPLOADED", mimeType: "video/mp4", hlsUrl: null, streamUrl: "https://media.example.test/x", streamExpiresAt: new Date(Date.now() + 1_800_000).toISOString() },
       }),
       false,
     );
@@ -227,7 +227,7 @@ describe("VideoLesson (API)", () => {
 
   it("explains when the instructor has not uploaded the video yet", () => {
     progressApi();
-    renderVideo(videoLesson({ video: { status: null, mimeType: null, streamUrl: null, streamExpiresAt: null } }));
+    renderVideo(videoLesson({ video: { status: null, mimeType: null, hlsUrl: null, streamUrl: null, streamExpiresAt: null } }));
     expect(screen.getByText(/has not uploaded it/)).toBeInTheDocument();
   });
 });

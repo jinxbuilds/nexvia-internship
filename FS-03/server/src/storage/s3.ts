@@ -1,14 +1,19 @@
+import { createReadStream, createWriteStream } from "node:fs";
+import { stat as statFile } from "node:fs/promises";
+import type { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl as signCloudFrontUrl } from "@aws-sdk/cloudfront-signer";
 import { getSignedUrl as presignS3 } from "@aws-sdk/s3-request-presigner";
 import { logger } from "../lib/logger.js";
-import { assetPrefix, type StorageService, type StoredAsset, type UploadTarget } from "./storage.js";
+import { assetPrefix, type SignedUrl, type StorageService, type StoredAsset, type UploadTarget } from "./storage.js";
 
 export interface S3StorageConfig {
   bucket: string;
   /** Seconds a presigned upload URL stays valid (the upload must start within this time). */
   uploadUrlTtlSeconds: number;
-  cloudFront: {
+  /** Playback signing. Absent in the transcoding worker, which never signs URLs. */
+  cloudFront?: {
     domain: string;
     keyPairId: string;
     privateKeyPem: string;
@@ -79,29 +84,54 @@ export class S3Storage implements StorageService {
     await this.client.send(new DeleteObjectCommand({ Bucket: this.config.bucket, Key: key }));
   }
 
+  async downloadToFile(key: string, filePath: string): Promise<void> {
+    const res = await this.client.send(new GetObjectCommand({ Bucket: this.config.bucket, Key: key }));
+    if (!res.Body) throw new Error(`S3 returned no body for ${key}`);
+    await pipeline(res.Body as Readable, createWriteStream(filePath));
+  }
+
+  async uploadFile(key: string, filePath: string, options: { contentType: string; cacheControl?: string }): Promise<void> {
+    const { size } = await statFile(filePath);
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.config.bucket,
+        Key: key,
+        Body: createReadStream(filePath),
+        ContentLength: size,
+        ContentType: options.contentType,
+        CacheControl: options.cacheControl,
+      }),
+    );
+  }
+
   /**
    * A CloudFront URL with a custom policy covering the whole asset folder
    * (`videos/<lesson>/<asset>/*`), so the same Policy/Signature/Key-Pair-Id query
-   * also authorises the HLS playlist and segments stored there later.
+   * also authorises the HLS playlists and segments stored there.
    */
-  playbackUrl(asset: StoredAsset): { url: string; expiresAt: Date } {
+  playbackUrl(asset: StoredAsset): SignedUrl {
+    return this.signInAssetFolder(asset, asset.storageKey);
+  }
+
+  hlsPlaybackUrl(asset: StoredAsset, masterKey: string): SignedUrl {
+    return this.signInAssetFolder(asset, masterKey);
+  }
+
+  private signInAssetFolder(asset: StoredAsset, key: string): SignedUrl {
+    if (!this.config.cloudFront) throw new Error("CloudFront signing is not configured in this process");
+    const folder = assetPrefix(asset.lessonId, asset.id);
+    if (!key.startsWith(folder)) throw new Error(`${key} is outside the asset folder`);
     const { domain, keyPairId, privateKeyPem, urlTtlSeconds } = this.config.cloudFront;
     const expiresAt = new Date(this.now() + urlTtlSeconds * 1000);
-    const resource = `https://${domain}/${assetPrefix(asset.lessonId, asset.id)}*`;
     const policy = JSON.stringify({
       Statement: [
         {
-          Resource: resource,
+          Resource: `https://${domain}/${folder}*`,
           Condition: { DateLessThan: { "AWS:EpochTime": Math.floor(expiresAt.getTime() / 1000) } },
         },
       ],
     });
-    const url = signCloudFrontUrl({
-      url: `https://${domain}/${asset.storageKey}`,
-      keyPairId,
-      privateKey: privateKeyPem,
-      policy,
-    });
+    const url = signCloudFrontUrl({ url: `https://${domain}/${key}`, keyPairId, privateKey: privateKeyPem, policy });
     return { url, expiresAt };
   }
 }

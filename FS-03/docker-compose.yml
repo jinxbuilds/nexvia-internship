@@ -20,7 +20,7 @@ services:
       timeout: 3s
       retries: 10
 
-  # Not used by the P0 code yet; BullMQ (video transcoding, certificates) arrives in P1.
+  # BullMQ queues (video transcoding). Run the worker with `npm run worker` in server/.
   redis:
     image: redis:7-alpine
     restart: unless-stopped

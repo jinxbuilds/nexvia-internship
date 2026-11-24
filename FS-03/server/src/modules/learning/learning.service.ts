@@ -2,6 +2,7 @@ import { assertLearner, loadLessonForViewer, resolveCourseViewer } from "../../l
 import { conflict, notFound } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
 import { courseProgress, markLessonComplete } from "../../lib/progress.js";
+import { PLAYABLE_STATUSES } from "../videos/videos.service.js";
 import { storage } from "../../storage/index.js";
 import type { AuthUser } from "../../types/express.js";
 
@@ -106,7 +107,16 @@ export async function lesson(lessonId: string, user: AuthUser) {
   const [video, quiz, progress] = await Promise.all([
     prisma.videoAsset.findUnique({
       where: { lessonId },
-      select: { id: true, lessonId: true, driver: true, storageKey: true, sizeBytes: true, status: true, mimeType: true },
+      select: {
+        id: true,
+        lessonId: true,
+        driver: true,
+        storageKey: true,
+        sizeBytes: true,
+        status: true,
+        mimeType: true,
+        hlsMasterKey: true,
+      },
     }),
     prisma.quiz.findUnique({ where: { lessonId }, select: { id: true, passingScore: true, _count: { select: { questions: true } } } }),
     prisma.lessonProgress.findUnique({
@@ -114,10 +124,14 @@ export async function lesson(lessonId: string, user: AuthUser) {
       select: { completedAt: true, videoPositionSeconds: true },
     }),
   ]);
-  // Same rule as playableVideo: only uploaded files written by the active storage driver can be played.
-  const playable = video && (video.status === "UPLOADED" || video.status === "READY") && video.driver === storage.driver;
+  // Same rule as playableVideo: only stored files written by the active storage driver can be played.
+  const playable = video && (PLAYABLE_STATUSES as readonly string[]).includes(video.status) && video.driver === storage.driver;
   // Signed only after loadLessonForViewer has confirmed access (enrolled student, owner or admin).
   const signed = playable ? storage.playbackUrl(video) : null;
+  // HLS once READY. The signature covers the whole asset folder, so the client appends the
+  // same query to every playlist and segment request (see client/src/player/hls-signing.ts).
+  const hlsReady = playable && video.status === "READY" && video.hlsMasterKey;
+  const hls = hlsReady ? storage.hlsPlaybackUrl(video, video.hlsMasterKey!) : null;
 
   return {
     id: lesson.id,
@@ -136,6 +150,7 @@ export async function lesson(lessonId: string, user: AuthUser) {
             mimeType: video?.mimeType ?? null,
             streamUrl: signed?.url ?? (playable ? `/api/lessons/${lesson.id}/video` : null),
             streamExpiresAt: signed?.expiresAt.toISOString() ?? null,
+            hlsUrl: hls?.url ?? (hlsReady ? `/api/lessons/${lesson.id}/hls/master.m3u8` : null),
           }
         : null,
     quiz: quiz ? { id: quiz.id, passingScore: quiz.passingScore, questionCount: quiz._count.questions } : null,

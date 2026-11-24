@@ -6,6 +6,7 @@ import { parseId } from "../../lib/validation.js";
 import { localDisk } from "../../storage/index.js";
 import { parseRange } from "../../storage/range.js";
 import * as videos from "./videos.service.js";
+import { retryTranscode } from "./transcode.service.js";
 
 export async function createUpload(req: Request, res: Response) {
   const input = videos.createUploadSchema.parse(req.body);
@@ -25,6 +26,26 @@ export async function uploadContent(req: Request, res: Response) {
 
 export async function completeUpload(req: Request, res: Response) {
   res.json(await videos.completeUpload(parseId(req.params.assetId, "Video"), userOf(req).id));
+}
+
+export async function retry(req: Request, res: Response) {
+  res.status(202).json(await retryTranscode(parseId(req.params.assetId, "Video"), userOf(req).id));
+}
+
+/** Local driver: serves the HLS playlists and segments of a READY video (`/hls/master.m3u8`, `/hls/720p/seg_000.ts`). */
+export async function hlsFile(req: Request, res: Response) {
+  const file = [req.params.rendition, req.params.file].filter(Boolean).join("/");
+  const found = await videos.localHlsFile(parseId(req.params.lessonId, "Lesson"), userOf(req), file);
+  res.set({
+    "Content-Type": found.contentType,
+    "Content-Length": String(found.sizeBytes),
+    "Cache-Control": "private, no-store",
+  });
+  try {
+    await pipeline(localDisk!.read(found.key), res);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ERR_STREAM_PREMATURE_CLOSE") throw err;
+  }
 }
 
 /**

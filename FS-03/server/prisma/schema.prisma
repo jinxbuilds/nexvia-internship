@@ -40,8 +40,10 @@ enum LessonType {
 }
 
 /// AWAITING_UPLOAD: record created, file not received yet.
-/// UPLOADED: original file stored and playable as-is (P0 local-disk driver).
-/// PROCESSING / READY / FAILED: HLS transcoding states, used from P1 onwards.
+/// UPLOADED: original file stored and playable as-is; a `transcode` job is queued.
+/// PROCESSING: the worker is converting it to HLS (the original still plays).
+/// READY: HLS renditions stored next to the original.
+/// FAILED: transcoding gave up after its retries (failureReason says why); the original still plays.
 enum VideoStatus {
   AWAITING_UPLOAD
   UPLOADED
@@ -131,7 +133,7 @@ model Lesson {
   position        Int
   /// Body of a TEXT lesson (Markdown); optional notes for other types.
   textContent     String?
-  /// Entered by the instructor; probed from the file once transcoding exists (P1).
+  /// Entered by the instructor, or filled in from the probed video when left empty.
   durationSeconds Int?
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
@@ -157,7 +159,24 @@ model VideoAsset {
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
+  /// Duration measured by ffprobe during transcoding.
+  durationSeconds     Float?
+  /// Number of transcoding attempts started (the worker's and any recovered ones).
+  transcodeAttempts   Int       @default(0)
+  /// Error of the last failed attempt; kept while retrying, final once FAILED.
+  failureReason       String?
+  processingStartedAt DateTime?
+  readyAt             DateTime?
+  /// Storage key of the HLS master playlist once READY.
+  hlsMasterKey        String?
+  /// Every stored HLS file, so they can be deleted without listing the bucket.
+  hlsKeys             String[]  @default([])
+  /// Per rendition: name, width, height, bandwidth, bytes, segments.
+  renditions          Json?
+
   lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@index([status])
 }
 
 model Enrollment {
