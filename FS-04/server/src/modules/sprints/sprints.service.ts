@@ -140,9 +140,19 @@ export async function start(ctx: TenantContext, sprintId: string, input: StartSp
     const endDate = input.endDate ?? sprint.endDate;
     if (endDate && endDate <= startDate) throw badRequest("endDate must be after startDate");
 
+    // The committed scope, which the sprint report compares the outcome against.
+    const committed = await tx.issue.findMany({ where: { sprintId }, select: { id: true, storyPoints: true } });
     const updated = await tx.sprint.update({
       where: { id: sprintId },
-      data: { state: "ACTIVE", startedAt: new Date(), startDate, endDate },
+      data: {
+        state: "ACTIVE",
+        startedAt: new Date(),
+        startDate,
+        endDate,
+        committedPoints: committed.reduce((sum, i) => sum + (i.storyPoints ?? 0), 0),
+        committedIssueCount: committed.length,
+        committedIssueIds: committed.map((i) => i.id),
+      },
       select: sprintSelect,
     });
     await writeAudit(tx, ctx, {
@@ -186,6 +196,11 @@ export async function complete(ctx: TenantContext, sprintId: string, moveOpenIss
 
     // Captured before open issues leave the sprint.
     const assigneeIds = await sprintAssignees(tx, sprintId);
+    const issues = await tx.issue.findMany({
+      where: { sprintId },
+      select: { id: true, key: true, title: true, storyPoints: true, status: { select: { category: true } } },
+      orderBy: { number: "asc" },
+    });
     const moved = await tx.issue.updateMany({
       where: { sprintId, status: { category: { not: "DONE" } } },
       data: { sprintId: moveOpenIssuesTo },
@@ -205,7 +220,21 @@ export async function complete(ctx: TenantContext, sprintId: string, moveOpenIss
       before: { state: sprint.state },
       after: { state: updated.state, ...summary },
     });
-    events.push(await recordEvent(tx, ctx, "sprint.completed", { sprint: eventSprint(updated), summary, assigneeIds }));
+    events.push(
+      await recordEvent(tx, ctx, "sprint.completed", {
+        sprint: { ...eventSprint(updated), startedAt: updated.startedAt, completedAt: updated.completedAt },
+        summary,
+        assigneeIds,
+        // The sprint's issues as they stood at completion, for the sprint report.
+        issues: issues.map((i) => ({
+          id: i.id,
+          key: i.key,
+          title: i.title,
+          storyPoints: i.storyPoints,
+          done: i.status.category === "DONE",
+        })),
+      }),
+    );
     return { ...updated, summary };
   });
   await dispatchEvents(events);

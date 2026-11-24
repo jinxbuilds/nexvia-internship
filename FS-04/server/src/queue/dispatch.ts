@@ -14,6 +14,7 @@ interface JobSpec {
 
 const NOTIFY: JobSpec = { queue: "notifications", name: "notify" };
 const WEBHOOKS: JobSpec = { queue: "webhooks", name: "fanout" };
+const SPRINT_REPORT: JobSpec = { queue: "reports", name: "sprint-report" };
 
 /** Which jobs each event type starts. */
 const EVENT_JOBS: Partial<Record<EventType, readonly JobSpec[]>> = {
@@ -23,7 +24,7 @@ const EVENT_JOBS: Partial<Record<EventType, readonly JobSpec[]>> = {
   "issue.assigned": [NOTIFY],
   "comment.created": [NOTIFY, WEBHOOKS],
   "sprint.started": [NOTIFY, WEBHOOKS],
-  "sprint.completed": [NOTIFY, WEBHOOKS],
+  "sprint.completed": [NOTIFY, WEBHOOKS, SPRINT_REPORT],
 };
 
 /**

@@ -18,6 +18,8 @@ export const TENANT_MODELS: ReadonlySet<string> = new Set([
   "Notification",
   "Webhook",
   "WebhookDelivery",
+  "SprintReport",
+  "WorkspaceSummary",
 ]);
 
 const WHERE_OPERATIONS = new Set([

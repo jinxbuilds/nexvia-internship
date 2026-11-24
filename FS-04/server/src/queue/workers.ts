@@ -5,12 +5,14 @@ import { producerConnection, workerConnection } from "./connection.js";
 import { reconcileOutbox } from "./dispatch.js";
 import { processMaintenance } from "./processors/maintenance.js";
 import { processNotifications } from "./processors/notifications.js";
+import { processReports } from "./processors/reports.js";
 import { processWebhooks, reconcileDeliveries } from "./processors/webhooks.js";
 import { getQueue, type QueueName } from "./queues.js";
 
 const PROCESSORS: Partial<Record<QueueName, { processor: Processor; concurrency: number }>> = {
   notifications: { processor: processNotifications, concurrency: 5 },
   webhooks: { processor: processWebhooks, concurrency: 10 },
+  reports: { processor: processReports, concurrency: 2 },
   maintenance: { processor: processMaintenance, concurrency: 1 },
 };
 
@@ -21,6 +23,8 @@ const PROCESSORS: Partial<Record<QueueName, { processor: Processor; concurrency:
  */
 export const SCHEDULES = [
   { queue: "maintenance", id: "hourly-maintenance", pattern: "0 * * * *" },
+  // Mondays 00:00 UTC: summarise the week that just ended.
+  { queue: "reports", id: "weekly-summary", pattern: "0 0 * * 1" },
 ] as const satisfies readonly { queue: QueueName; id: string; pattern: string }[];
 
 let workers: Worker[] = [];

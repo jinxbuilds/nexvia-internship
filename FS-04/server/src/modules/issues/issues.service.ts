@@ -299,8 +299,8 @@ export async function move(ctx: TenantContext, issueId: string, input: MoveIssue
       events.push(
         await recordEvent(tx, ctx, "issue.moved", {
           issue: eventIssue(updated),
-          from: { id: current.id, name: current.name },
-          to: { id: target.id, name: target.name },
+          from: { id: current.id, name: current.name, category: current.category },
+          to: { id: target.id, name: target.name, category: target.category },
         }),
       );
     }
