@@ -12,7 +12,8 @@ import { processTranscode, TranscodeError } from "./transcode/processor.js";
  *   npm run worker                    keeps running (local development, docker compose)
  *   node dist/worker.js --exit-when-idle
  *                                     exits once the queue is empty (the Azure Container Apps
- *                                     Job, started by a KEDA scaler on the queue's wait list)
+ *                                     Job, started by the API after it queues a transcode; see
+ *                                     src/queue/job-starter.ts)
  */
 const exitWhenIdle = process.argv.includes("--exit-when-idle");
 const IDLE_POLL_MS = 2000;

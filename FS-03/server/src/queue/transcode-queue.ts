@@ -14,7 +14,7 @@ export interface TranscodeJobData {
 
 /**
  * Redis keys BullMQ 6 uses for this queue (checked against the installed version's Lua scripts):
- * new jobs are LPUSHed onto the `wait` LIST, which the Azure KEDA redis scaler watches, and a
+ * new jobs are LPUSHed onto the `wait` LIST, and a
  * job being processed holds a `<jobId>:lock` key that its worker keeps renewing.
  */
 export const queueKeys = {

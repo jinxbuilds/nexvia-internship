@@ -2,6 +2,7 @@ import { env } from "../../config/env.js";
 import { conflict, notFound } from "../../lib/errors.js";
 import { logger } from "../../lib/logger.js";
 import { prisma } from "../../lib/prisma.js";
+import { transcodeJobStarter } from "../../queue/job-starter.js";
 import { TRANSCODE_ATTEMPTS, enqueueTranscode, isJobLocked, transcodeQueue } from "../../queue/transcode-queue.js";
 import { transition } from "./transcode-state.js";
 
@@ -10,6 +11,7 @@ const ENQUEUE_TIMEOUT_MS = 5000;
 /**
  * Queues a transcode without failing the caller: if Redis is unreachable the asset
  * stays UPLOADED and `reconcileTranscodes` queues it later. Returns whether it was queued.
+ * Once queued, a worker execution is started (in the background; a no-op locally).
  */
 export async function queueTranscode(assetId: string): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
@@ -20,6 +22,7 @@ export async function queueTranscode(assetId: string): Promise<boolean> {
         timer = setTimeout(() => reject(new Error("timed out")), ENQUEUE_TIMEOUT_MS);
       }),
     ]);
+    void transcodeJobStarter().start("upload");
     return true;
   } catch (err) {
     logger.error({ err, assetId }, "could not queue the transcode job; it will be queued by reconciliation");
@@ -58,11 +61,13 @@ export const ABANDONED_REASON = "The worker stopped during transcoding and the a
  * start-up and hourly.
  *
  * It also recovers abandoned jobs. When a worker replica dies mid-transcode (killed,
- * replica timeout, restart), its job stays in BullMQ's `active` list: the `wait` list is
- * empty, so the KEDA scaler starts no worker, and re-adding the same job id is a no-op.
- * An asset PROCESSING for longer than TRANSCODE_STUCK_AFTER_MS whose job holds no lock is
- * therefore taken back: the job is removed and the asset queued again, or marked FAILED
- * once its attempts are used up.
+ * replica timeout, restart), its job stays in BullMQ's `active` list: no worker would take
+ * it again, and re-adding the same job id is a no-op. An asset PROCESSING for longer than
+ * TRANSCODE_STUCK_AFTER_MS whose job holds no lock is therefore taken back: the job is
+ * removed and the asset queued again, or marked FAILED once its attempts are used up.
+ *
+ * Finally, if jobs are waiting, a worker execution is started, which covers a start that
+ * failed or was missed when the job was queued.
  */
 export async function reconcileTranscodes(now = new Date()): Promise<ReconcileResult> {
   const result: ReconcileResult = { queued: 0, recovered: 0, failed: 0, locked: 0 };
@@ -111,5 +116,9 @@ export async function reconcileTranscodes(now = new Date()): Promise<ReconcileRe
   }
 
   if (result.queued + result.recovered + result.failed > 0) logger.info(result, "transcode reconciliation");
+  if (result.queued + result.recovered > 0) {
+    const { wait } = await transcodeQueue().getJobCounts("wait");
+    if ((wait ?? 0) > 0) await transcodeJobStarter().start("reconcile");
+  }
   return result;
 }

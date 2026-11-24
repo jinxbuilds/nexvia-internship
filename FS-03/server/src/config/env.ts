@@ -52,6 +52,16 @@ const envSchema = z.object({
   // A PROCESSING asset older than this whose job holds no lock is treated as abandoned
   // (worker replica killed mid-job). Must exceed the Container Apps Job replica timeout (60 min).
   TRANSCODE_STUCK_AFTER_MS: z.coerce.number().int().positive().default(70 * 60 * 1000),
+  // Azure resource id of the Manual-trigger Container Apps Job that runs the worker. When set,
+  // the API starts an execution after queuing a transcode (managed identity, see job-starter.ts).
+  // Unset locally, where the worker runs continuously.
+  TRANSCODE_JOB_RESOURCE_ID: z
+    .string()
+    .regex(/^\/subscriptions\/[^/]+\/resourceGroups\/[^/]+\/providers\/Microsoft\.App\/jobs\/[^/]+$/, "an Azure Container Apps Job resource id")
+    .optional(),
+  // Injected by Container Apps when the app has a managed identity.
+  IDENTITY_ENDPOINT: z.url().optional(),
+  IDENTITY_HEADER: z.string().min(1).optional(),
 }).superRefine((value, ctx) => {
   if (value.STORAGE_DRIVER !== "s3") return;
   // The CloudFront values are checked by the API at start-up (requirePlaybackSigning): the
