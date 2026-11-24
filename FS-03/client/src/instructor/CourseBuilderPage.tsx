@@ -11,9 +11,20 @@ import { CurriculumEditor } from "./CurriculumEditor";
 
 export const courseKey = (courseId: string) => ["instructor", "course", courseId] as const;
 
+export const PROCESSING_POLL_MS = 5000;
+
+/** True while any video in the course is waiting for or in transcoding. */
+export const hasPendingVideo = (course: CourseTree | undefined) =>
+  course?.sections.some((s) => s.lessons.some((l) => l.video?.status === "UPLOADED" || l.video?.status === "PROCESSING")) ?? false;
+
 export function CourseBuilderPage() {
   const { courseId = "" } = useParams();
-  const course = useQuery({ queryKey: courseKey(courseId), queryFn: () => instructor.course(courseId) });
+  const course = useQuery({
+    queryKey: courseKey(courseId),
+    queryFn: () => instructor.course(courseId),
+    // Poll while a video is being transcoded, so its status updates without a reload.
+    refetchInterval: (query) => (hasPendingVideo(query.state.data) ? PROCESSING_POLL_MS : false),
+  });
 
   if (course.isPending) return <PageSpinner />;
   if (course.isError) return <ErrorState error={course.error} onRetry={() => course.refetch()} />;

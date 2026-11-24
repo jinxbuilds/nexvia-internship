@@ -126,6 +126,9 @@ export const instructor = {
     onVerifying?.();
     return api<VideoAssetInfo>(ticket.upload.completeUrl, { method: "POST", signal });
   },
+  /** Queues another round of transcoding for a video whose processing FAILED. */
+  retryTranscode: (assetId: string) =>
+    api<{ id: string; status: "UPLOADED"; queued: boolean }>(`/api/instructor/videos/${assetId}/retry`, { method: "POST" }),
 };
 
 // --- Admin ---

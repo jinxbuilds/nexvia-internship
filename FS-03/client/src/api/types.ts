@@ -100,8 +100,17 @@ export interface LessonContent {
   section: { id: string; title: string };
   course: { id: string; slug: string; title: string };
   viewer: ViewerKind;
-  /** streamUrl is an API path (local storage) or a short-lived CloudFront URL that expires at streamExpiresAt. */
-  video: { status: VideoStatus | null; mimeType: string | null; streamUrl: string | null; streamExpiresAt: string | null } | null;
+  /**
+   * streamUrl plays the original upload; hlsUrl (only once READY) is the HLS master playlist.
+   * Both are API paths (local storage) or short-lived CloudFront URLs that expire at streamExpiresAt.
+   */
+  video: {
+    status: VideoStatus | null;
+    mimeType: string | null;
+    streamUrl: string | null;
+    streamExpiresAt: string | null;
+    hlsUrl: string | null;
+  } | null;
   quiz: { id: string; passingScore: number; questionCount: number } | null;
   progress: { completedAt: string | null; videoPositionSeconds: number };
 }
@@ -162,6 +171,11 @@ export interface VideoAssetInfo {
   sizeBytes: number;
   originalName: string;
   uploadedAt: string | null;
+  /** Measured during transcoding. */
+  durationSeconds: number | null;
+  /** Why the last transcoding attempt failed (final once status is FAILED). */
+  failureReason: string | null;
+  readyAt: string | null;
 }
 
 export interface TreeLesson {
