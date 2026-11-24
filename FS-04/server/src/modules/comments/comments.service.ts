@@ -2,9 +2,12 @@ import { can } from "../../auth/permissions.js";
 import type { Prisma } from "../../generated/prisma/client.js";
 import { writeAudit } from "../../lib/audit.js";
 import { badRequest, forbidden, notFound } from "../../lib/errors.js";
+import { recordEvent, type RecordedEvent } from "../../lib/events.js";
 import type { TenantTx } from "../../lib/tenant-prisma.js";
+import { dispatchEvents } from "../../queue/dispatch.js";
 import type { TenantContext } from "../../types/express.js";
 import type { ListCommentsQuery } from "./comments.schemas.js";
+import { mentionedMemberIds } from "./mentions.js";
 
 const commentSelect = {
   id: true,
@@ -17,8 +20,12 @@ const commentSelect = {
 } as const satisfies Prisma.CommentSelect;
 
 async function assertIssueExists(db: TenantTx, issueId: string) {
-  const issue = await db.issue.findUnique({ where: { id: issueId }, select: { id: true } });
+  const issue = await db.issue.findUnique({
+    where: { id: issueId },
+    select: { id: true, key: true, title: true, projectId: true, reporterId: true, assigneeId: true },
+  });
   if (!issue) throw notFound("Issue");
+  return issue;
 }
 
 async function findComment(db: TenantTx, commentId: string) {
@@ -61,8 +68,9 @@ export async function list(ctx: TenantContext, issueId: string, query: ListComme
 }
 
 export async function create(ctx: TenantContext, issueId: string, body: string) {
-  return ctx.db.$transaction(async (tx) => {
-    await assertIssueExists(tx, issueId);
+  const events: RecordedEvent[] = [];
+  const result = await ctx.db.$transaction(async (tx) => {
+    const issue = await assertIssueExists(tx, issueId);
     const comment = await tx.comment.create({
       data: { workspaceId: ctx.workspaceId, issueId, authorId: ctx.userId, body },
       select: commentSelect,
@@ -73,8 +81,17 @@ export async function create(ctx: TenantContext, issueId: string, body: string) 
       action: "comment.created",
       after: { issueId, body },
     });
+    events.push(
+      await recordEvent(tx, ctx, "comment.created", {
+        comment: { id: comment.id, body: comment.body, author: comment.author },
+        issue,
+        mentionedUserIds: await mentionedMemberIds(tx, body),
+      }),
+    );
     return comment;
   });
+  await dispatchEvents(events);
+  return result;
 }
 
 /** Only the author may edit a comment, whatever their role. */

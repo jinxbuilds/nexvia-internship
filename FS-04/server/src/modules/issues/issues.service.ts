@@ -1,8 +1,10 @@
 import type { Prisma } from "../../generated/prisma/client.js";
 import { diff, writeAudit } from "../../lib/audit.js";
 import { badRequest, conflict, notFound } from "../../lib/errors.js";
+import { recordEvent, type RecordedEvent } from "../../lib/events.js";
 import { rankBetween } from "../../lib/rank.js";
 import type { TenantTx } from "../../lib/tenant-prisma.js";
+import { dispatchEvents } from "../../queue/dispatch.js";
 import { deleteStoredFiles } from "../../storage/index.js";
 import type { TenantContext } from "../../types/express.js";
 import { storageKeys } from "../attachments/attachments.service.js";
@@ -123,8 +125,14 @@ export async function get(ctx: TenantContext, issueId: string) {
   return presentIssue(issue);
 }
 
+/** The issue fields carried in event payloads (webhooks, notifications). */
+function eventIssue(issue: { id: string; key: string; title: string; projectId: string }) {
+  return { id: issue.id, key: issue.key, title: issue.title, projectId: issue.projectId };
+}
+
 export async function create(ctx: TenantContext, projectId: string, input: CreateIssueInput) {
-  return ctx.db.$transaction(async (tx) => {
+  const events: RecordedEvent[] = [];
+  const result = await ctx.db.$transaction(async (tx) => {
     await findProject(tx, projectId);
     const status = input.statusId
       ? await findProjectStatus(tx, projectId, input.statusId)
@@ -165,12 +173,32 @@ export async function create(ctx: TenantContext, projectId: string, input: Creat
       action: "issue.created",
       after: { key: issue.key, title: issue.title, statusId: issue.statusId, sprintId: issue.sprintId },
     });
+    events.push(
+      await recordEvent(tx, ctx, "issue.created", {
+        issue: {
+          ...eventIssue(issue),
+          type: issue.type,
+          priority: issue.priority,
+          storyPoints: issue.storyPoints,
+          status: issue.status,
+          sprintId: issue.sprintId,
+          assigneeId: issue.assigneeId,
+          reporterId: issue.reporter.id,
+        },
+      }),
+    );
+    if (issue.assigneeId) {
+      events.push(await recordEvent(tx, ctx, "issue.assigned", { issue: eventIssue(issue), assigneeId: issue.assigneeId }));
+    }
     return presentIssue(issue);
   });
+  await dispatchEvents(events);
+  return result;
 }
 
 export async function update(ctx: TenantContext, issueId: string, input: UpdateIssueInput) {
-  return ctx.db.$transaction(async (tx) => {
+  const events: RecordedEvent[] = [];
+  const result = await ctx.db.$transaction(async (tx) => {
     const before = await findIssue(tx, issueId);
     if (input.assigneeId) await assertAssignable(tx, input.assigneeId);
 
@@ -178,9 +206,20 @@ export async function update(ctx: TenantContext, issueId: string, input: UpdateI
     const changes = diff(before, input);
     if (changes.changed) {
       await writeAudit(tx, ctx, { entityType: "issue", entityId: issueId, action: "issue.updated", ...changes });
+      events.push(
+        await recordEvent(tx, ctx, "issue.updated", {
+          issue: eventIssue(issue),
+          changes: { before: changes.before, after: changes.after },
+        }),
+      );
+      if (issue.assigneeId && issue.assigneeId !== before.assigneeId) {
+        events.push(await recordEvent(tx, ctx, "issue.assigned", { issue: eventIssue(issue), assigneeId: issue.assigneeId }));
+      }
     }
     return presentIssue(issue);
   });
+  await dispatchEvents(events);
+  return result;
 }
 
 /** Deletes the issue (comments and attachment rows cascade), then its attachment objects. */
@@ -215,7 +254,8 @@ async function findNeighbour(db: TenantTx, neighbourId: string, issueId: string,
  * written in one transaction.
  */
 export async function move(ctx: TenantContext, issueId: string, input: MoveIssueInput) {
-  return ctx.db.$transaction(async (tx) => {
+  const events: RecordedEvent[] = [];
+  const result = await ctx.db.$transaction(async (tx) => {
     const issue = await findIssue(tx, issueId);
     const target = await findProjectStatus(tx, issue.projectId, input.statusId);
     const current = await findProjectStatus(tx, issue.projectId, issue.statusId);
@@ -255,8 +295,19 @@ export async function move(ctx: TenantContext, issueId: string, input: MoveIssue
       before: { statusId: current.id, status: current.name, rank: issue.rank },
       after: { statusId: target.id, status: target.name, rank },
     });
+    if (current.id !== target.id) {
+      events.push(
+        await recordEvent(tx, ctx, "issue.moved", {
+          issue: eventIssue(updated),
+          from: { id: current.id, name: current.name, category: current.category },
+          to: { id: target.id, name: target.name, category: target.category },
+        }),
+      );
+    }
     return presentIssue(updated);
   });
+  await dispatchEvents(events);
+  return result;
 }
 
 /** Puts the issue into a sprint of the same project, or back into the backlog (null). */

@@ -24,7 +24,9 @@ export type Permission =
   | "attachment:read"
   | "attachment:write"
   | "attachment:moderate"
-  | "audit:read";
+  | "audit:read"
+  | "report:read"
+  | "webhook:manage";
 
 export interface User {
   id: string;
@@ -203,4 +205,100 @@ export interface UploadTarget {
 
 export interface ListResponse<T> {
   data: T[];
+}
+
+export type NotificationType = "ISSUE_ASSIGNED" | "COMMENT_ADDED" | "MENTIONED" | "SPRINT_STARTED" | "SPRINT_COMPLETED";
+
+export interface AppNotification {
+  id: string;
+  type: NotificationType;
+  issueId: string | null;
+  sprintId: string | null;
+  data: {
+    actor?: { id: string; name: string } | null;
+    issue?: { id: string; key: string; title: string; projectId: string };
+    sprint?: { id: string; name: string; projectId: string };
+    excerpt?: string;
+  };
+  readAt: string | null;
+  createdAt: string;
+}
+
+export type WebhookEvent =
+  | "issue.created"
+  | "issue.updated"
+  | "issue.moved"
+  | "comment.created"
+  | "sprint.started"
+  | "sprint.completed";
+
+export interface Webhook {
+  id: string;
+  url: string;
+  events: WebhookEvent[];
+  enabled: boolean;
+  consecutiveFailures: number;
+  /** Set when the endpoint was disabled automatically after repeated failures. */
+  disabledReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WebhookDelivery {
+  id: string;
+  eventId: string | null;
+  eventType: WebhookEvent | "ping";
+  status: "PENDING" | "SUCCEEDED" | "FAILED";
+  attempts: number;
+  responseStatus: number | null;
+  durationMs: number | null;
+  error: string | null;
+  lastAttemptAt: string | null;
+  deliveredAt: string | null;
+  createdAt: string;
+}
+
+export interface SprintReportSummary {
+  id: string;
+  sprintId: string;
+  projectId: string;
+  sprintName: string;
+  startedAt: string | null;
+  completedAt: string;
+  durationDays: number | null;
+  /** Null for sprints started before the committed scope was recorded. */
+  committedPoints: number | null;
+  committedIssues: number | null;
+  completedPoints: number;
+  completedIssues: number;
+  carriedOverPoints: number;
+  carriedOverIssues: number;
+  addedIssues: number | null;
+  addedPoints: number | null;
+  carriedOverTo: string | null;
+  createdAt: string;
+}
+
+export interface SprintReportIssue {
+  id: string;
+  key: string;
+  title: string;
+  storyPoints: number | null;
+  outcome: "COMPLETED" | "CARRIED_OVER";
+  addedAfterStart: boolean | null;
+}
+
+export interface SprintReport extends SprintReportSummary {
+  issues: SprintReportIssue[];
+}
+
+export interface WeeklySummary {
+  id: string;
+  periodStart: string;
+  periodEnd: string;
+  issuesCreated: number;
+  issuesCompleted: number;
+  commentsAdded: number;
+  sprintsCompleted: number;
+  activeMembers: number;
 }

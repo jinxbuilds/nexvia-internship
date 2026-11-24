@@ -29,7 +29,27 @@ const envSchema = z.object({
   AWS_SECRET_ACCESS_KEY: z.string().optional(),
   S3_UPLOAD_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(300),
   S3_DOWNLOAD_URL_TTL_SECONDS: z.coerce.number().int().min(10).max(3600).default(60),
+
+  // Background jobs (BullMQ). Redis may be shared with other apps, so every key starts with QUEUE_PREFIX.
+  REDIS_URL: z.url(),
+  QUEUE_PREFIX: z.string().regex(/^[a-z0-9-]+$/).default("fs04"),
+  // Run the BullMQ workers inside this process (the API container); false = enqueue only.
+  JOBS_ENABLED: z.stringbool().default(true),
+
+  // Webhooks. Endpoint secrets are stored encrypted with this key (32 bytes, base64).
+  WEBHOOK_SECRET_KEY: z
+    .string()
+    .refine((v) => Buffer.from(v, "base64").length === 32, "WEBHOOK_SECRET_KEY must be 32 bytes encoded as base64"),
+  // First retry delay; later retries double it (5 attempts in total).
+  WEBHOOK_BACKOFF_MS: z.coerce.number().int().min(1).default(10_000),
+  WEBHOOK_TIMEOUT_MS: z.coerce.number().int().min(1).max(10_000).default(10_000),
+  // Lets webhooks reach loopback addresses (127.0.0.0/8, ::1) only, for the test suite's
+  // local receiver. Every other private range stays blocked. Refused in production.
+  WEBHOOK_ALLOW_LOOPBACK_TARGETS: z.stringbool().default(false),
 }).superRefine((value, ctx) => {
+  if (value.NODE_ENV === "production" && value.WEBHOOK_ALLOW_LOOPBACK_TARGETS) {
+    ctx.addIssue({ code: "custom", path: ["WEBHOOK_ALLOW_LOOPBACK_TARGETS"], message: "must not be enabled in production" });
+  }
   if (value.STORAGE_DRIVER !== "s3") return;
   for (const key of ["S3_BUCKET", "S3_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"] as const) {
     if (!value[key]) ctx.addIssue({ code: "custom", path: [key], message: `${key} is required when STORAGE_DRIVER=s3` });

@@ -16,6 +16,22 @@ export function BoardPage() {
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const [dialog, setDialog] = useState<DialogState>(null);
+  // A link such as a notification can open one issue with ?issue=<id>.
+  const linkedIssueId = params.get("issue");
+  const openDialog: DialogState = dialog ?? (linkedIssueId ? { mode: "edit", issueId: linkedIssueId } : null);
+  const closeDialog = () => {
+    setDialog(null);
+    if (linkedIssueId) {
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete("issue");
+          return next;
+        },
+        { replace: true },
+      );
+    }
+  };
 
   const project = useQuery({ queryKey: keys.project(slug, projectId), queryFn: () => projectApi.get(slug, projectId) });
   const boards = useQuery({ queryKey: keys.boards(slug, projectId), queryFn: () => projectApi.boards(slug, projectId) });
@@ -124,12 +140,12 @@ export function BoardPage() {
         </>
       )}
 
-      {dialog && (
+      {openDialog && (
         <IssueDialog
           projectId={projectId}
-          issueId={dialog.mode === "edit" ? dialog.issueId : undefined}
+          issueId={openDialog.mode === "edit" ? openDialog.issueId : undefined}
           defaultSprintId={board.data?.kind === "SCRUM" ? (board.data.activeSprint?.id ?? null) : null}
-          onClose={() => setDialog(null)}
+          onClose={closeDialog}
         />
       )}
     </div>

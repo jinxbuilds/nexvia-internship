@@ -16,6 +16,9 @@ import { boardRoutes } from "./modules/boards/boards.routes.js";
 import { commentRoutes } from "./modules/comments/comments.routes.js";
 import { issueRoutes } from "./modules/issues/issues.routes.js";
 import { memberRoutes } from "./modules/members/members.routes.js";
+import { notificationRoutes } from "./modules/notifications/notifications.routes.js";
+import { reportRoutes } from "./modules/reports/reports.routes.js";
+import { webhookRoutes } from "./modules/webhooks/webhooks.routes.js";
 import { projectRoutes } from "./modules/projects/projects.routes.js";
 import { sprintRoutes } from "./modules/sprints/sprints.routes.js";
 import { workflowRoutes } from "./modules/workflows/workflows.routes.js";
@@ -33,6 +36,9 @@ export const WORKSPACE_ROUTES: readonly WorkspaceRoute[] = [
   ...attachmentRoutes,
   ...sprintRoutes,
   ...auditRoutes,
+  ...notificationRoutes,
+  ...webhookRoutes,
+  ...reportRoutes,
 ];
 
 export interface AppOptions {

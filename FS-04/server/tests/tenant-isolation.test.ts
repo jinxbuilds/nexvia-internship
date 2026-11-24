@@ -24,6 +24,7 @@ import {
   type TestUser,
   uploadAttachment,
 } from "./helpers.js";
+import { waitForQueuesIdle } from "./queue-helpers.js";
 
 type Fixture = Awaited<ReturnType<typeof buildTenant>>;
 
@@ -40,6 +41,21 @@ async function buildTenant(name: string, key: string, owner: TestUser, member: T
     .send({ body: `${name} comment` });
   expect(comment.status).toBe(201);
   const attachment = await uploadAttachment(owner, workspace.slug, issue.id, { fileName: `${name}.txt` });
+  // A finished sprint, so the report routes have a real report to (not) reach.
+  const doneSprint = await createSprint(owner, workspace.slug, project.id, `${name} done sprint`);
+  await owner.agent.post(`/api/w/${workspace.slug}/sprints/${doneSprint.id}/start`).send({}).expect(200);
+  await owner.agent.post(`/api/w/${workspace.slug}/sprints/${doneSprint.id}/complete`).send({}).expect(200);
+  // The member was assigned the issue; that notification is theirs.
+  await waitForQueuesIdle();
+  await prisma.sprintReport.findFirstOrThrow({ where: { sprintId: doneSprint.id } });
+  const notification = await prisma.notification.findFirstOrThrow({
+    where: { workspaceId: workspace.id, userId: member.id },
+  });
+  // Created last and subscribed to issue.created only, so nothing below delivers to it.
+  const webhook = await owner.agent
+    .post(`/api/w/${workspace.slug}/webhooks`)
+    .send({ url: "http://127.0.0.1:9/hook", events: ["issue.created"] });
+  expect(webhook.status).toBe(201);
   return {
     owner,
     member,
@@ -53,11 +69,14 @@ async function buildTenant(name: string, key: string, owner: TestUser, member: T
       projectId: project.id,
       boardId: project.boardId,
       issueId: issue.id,
-      sprintId: sprint.id,
+      // Completed sprint: sprint routes 404 on it from another tenant just the same.
+      sprintId: doneSprint.id,
       userId: member.id,
       statusId: project.inReview,
       commentId: comment.body.id,
       attachmentId: attachment.id,
+      notificationId: notification.id,
+      webhookId: webhook.body.id,
     } as Record<string, string>,
   };
 }
@@ -79,6 +98,12 @@ async function snapshot(workspaceId: string) {
     comments: await prisma.comment.findMany({ where, orderBy }),
     attachments: await prisma.attachment.findMany({ where, orderBy }),
     auditLogs: await prisma.auditLog.findMany({ where, orderBy }),
+    domainEvents: await prisma.domainEvent.findMany({ where, orderBy }),
+    notifications: await prisma.notification.findMany({ where, orderBy }),
+    webhooks: await prisma.webhook.findMany({ where, orderBy }),
+    webhookDeliveries: await prisma.webhookDelivery.findMany({ where, orderBy }),
+    sprintReports: await prisma.sprintReport.findMany({ where, orderBy }),
+    weeklySummaries: await prisma.workspaceSummary.findMany({ where, orderBy }),
   };
   return JSON.stringify(data);
 }
@@ -115,6 +140,12 @@ function validBody(key: string, a: Fixture): object | undefined {
     "PATCH /sprints/:sprintId": { name: "Hacked sprint" },
     "POST /sprints/:sprintId/start": {},
     "POST /sprints/:sprintId/complete": {},
+    "POST /notifications/read-all": {},
+    "POST /notifications/:notificationId/read": {},
+    "POST /webhooks": { url: "http://127.0.0.1:9/hook", events: ["issue.created"] },
+    "PATCH /webhooks/:webhookId": { events: ["issue.updated"] },
+    "POST /webhooks/:webhookId/rotate-secret": {},
+    "POST /webhooks/:webhookId/test": {},
   };
   return bodies[key];
 }
@@ -208,6 +239,21 @@ describe("cross-tenant isolation", () => {
         "POST /sprints/:sprintId/start",
         "POST /sprints/:sprintId/complete",
         "GET /audit-log",
+        "GET /notifications",
+        "GET /notifications/unread-count",
+        "POST /notifications/read-all",
+        "POST /notifications/:notificationId/read",
+        "GET /webhooks",
+        "POST /webhooks",
+        "PATCH /webhooks/:webhookId",
+        "DELETE /webhooks/:webhookId",
+        "POST /webhooks/:webhookId/rotate-secret",
+        "POST /webhooks/:webhookId/test",
+        "GET /webhooks/:webhookId/deliveries",
+        "GET /reports/sprints",
+        "GET /reports/sprints/:sprintId",
+        "GET /reports/sprints/:sprintId/csv",
+        "GET /reports/weekly",
       ].sort(),
     );
   });

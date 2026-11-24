@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { config } from "dotenv";
@@ -25,6 +26,13 @@ export default defineConfig({
       // Tests use the local-disk attachment driver in a throwaway folder (S3 tests mock the driver).
       STORAGE_DRIVER: "local",
       UPLOADS_DIR: path.join(os.tmpdir(), "fs04-test-uploads"),
+      // Real Redis (docker compose), under a prefix of its own so dev queues are untouched.
+      QUEUE_PREFIX: "fs04-test",
+      WEBHOOK_SECRET_KEY: randomBytes(32).toString("base64"),
+      WEBHOOK_BACKOFF_MS: "20",
+      WEBHOOK_TIMEOUT_MS: "1000",
+      // The webhook tests deliver to a receiver on 127.0.0.1; other private ranges stay blocked.
+      WEBHOOK_ALLOW_LOOPBACK_TARGETS: "true",
     },
     testTimeout: 30_000,
     hookTimeout: 60_000,

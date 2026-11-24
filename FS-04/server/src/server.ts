@@ -2,28 +2,33 @@ import { createApp } from "./app.js";
 import { env } from "./config/env.js";
 import { logger } from "./lib/logger.js";
 import { prisma } from "./lib/prisma.js";
-import { removeStaleAttachments } from "./modules/attachments/attachments.service.js";
-
-/** Unconfirmed uploads older than this are removed (upload URLs expire after minutes). */
-const STALE_UPLOAD_AGE_MS = 60 * 60 * 1000;
-const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
-
-function sweepStaleUploads() {
-  removeStaleAttachments(STALE_UPLOAD_AGE_MS).catch((err: unknown) => logger.error({ err }, "stale upload sweep failed"));
-}
+import { closeQueues } from "./queue/queues.js";
+import {
+  reconcileOnRedisReconnect,
+  reconcileSafely,
+  registerSchedulers,
+  startWorkers,
+  stopWorkers,
+} from "./queue/workers.js";
 
 const server = createApp().listen(env.PORT, () => {
   logger.info(`FS-04 API listening on http://localhost:${env.PORT}`);
-  sweepStaleUploads();
 });
-// Every replica runs the sweep; removeStaleAttachments is safe to run concurrently.
-const sweepTimer = setInterval(sweepStaleUploads, SWEEP_INTERVAL_MS);
-sweepTimer.unref();
+
+if (env.JOBS_ENABLED) {
+  startWorkers();
+  registerSchedulers()
+    .then(() => logger.info("background job schedulers registered"))
+    .catch((err: unknown) => logger.error({ err: (err as Error).message }, "registering job schedulers failed"));
+  reconcileSafely("start-up");
+  reconcileOnRedisReconnect();
+}
 
 function shutdown(signal: string) {
   logger.info(`${signal} received, shutting down`);
-  clearInterval(sweepTimer);
   server.close(async () => {
+    await stopWorkers();
+    await closeQueues();
     await prisma.$disconnect();
     process.exit(0);
   });

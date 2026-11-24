@@ -59,6 +59,20 @@ enum StorageDriver {
   S3
 }
 
+enum NotificationType {
+  ISSUE_ASSIGNED
+  COMMENT_ADDED
+  MENTIONED
+  SPRINT_STARTED
+  SPRINT_COMPLETED
+}
+
+enum WebhookDeliveryStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
 enum AttachmentStatus {
   PENDING
   READY
@@ -97,6 +111,12 @@ model Workspace {
   auditLogs           AuditLog[]
   comments            Comment[]
   attachments         Attachment[]
+  domainEvents        DomainEvent[]
+  notifications       Notification[]
+  webhooks            Webhook[]
+  webhookDeliveries   WebhookDelivery[]
+  sprintReports       SprintReport[]
+  weeklySummaries     WorkspaceSummary[]
 }
 
 model Membership {
@@ -107,9 +127,10 @@ model Membership {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  assignedIssues Issue[]   @relation("IssueAssignee")
+  workspace      Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignedIssues Issue[]        @relation("IssueAssignee")
+  notifications  Notification[]
 
   @@unique([workspaceId, userId])
   @@unique([workspaceId, id])
@@ -207,22 +228,27 @@ model Board {
 }
 
 model Sprint {
-  id          String      @id @default(uuid(7)) @db.Uuid
-  workspaceId String      @db.Uuid
-  projectId   String      @db.Uuid
-  name        String
-  goal        String?
-  state       SprintState @default(PLANNED)
-  startDate   DateTime?
-  endDate     DateTime?
-  startedAt   DateTime?
-  completedAt DateTime?
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
+  id                  String      @id @default(uuid(7)) @db.Uuid
+  workspaceId         String      @db.Uuid
+  projectId           String      @db.Uuid
+  name                String
+  goal                String?
+  state               SprintState @default(PLANNED)
+  startDate           DateTime?
+  endDate             DateTime?
+  startedAt           DateTime?
+  completedAt         DateTime?
+  // Snapshot of the sprint's scope when it started, for the sprint report.
+  committedPoints     Int?
+  committedIssueCount Int?
+  committedIssueIds   String[]    @db.Uuid
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  project   Project   @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+  workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project   Project       @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
   issues    Issue[]
+  report    SprintReport?
 
   @@unique([workspaceId, id])
   @@index([workspaceId, projectId, state])
@@ -329,4 +355,152 @@ model AuditLog {
   @@unique([workspaceId, id])
   @@index([workspaceId, createdAt])
   @@index([workspaceId, entityType, entityId])
+}
+
+// Transactional outbox: written in the same transaction as the change it describes,
+// then handed to the BullMQ queues after commit. Rows with dispatchedAt = null are
+// picked up again by the reconcile step (worker start-up, Redis reconnect, hourly).
+model DomainEvent {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  workspaceId  String    @db.Uuid
+  type         String
+  actorId      String?   @db.Uuid
+  payload      Json
+  createdAt    DateTime  @default(now())
+  dispatchedAt DateTime?
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, id])
+  @@index([dispatchedAt, createdAt])
+}
+
+// In-app notification for one member. Created by the notifications job from an outbox
+// event; (eventId, userId) is unique so a repeated job adds nothing. Issue and sprint
+// details are copied into `data`, so a notification still reads well after a delete.
+model Notification {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  workspaceId String           @db.Uuid
+  userId      String           @db.Uuid
+  type        NotificationType
+  eventId     String           @db.Uuid
+  actorId     String?          @db.Uuid
+  issueId     String?          @db.Uuid
+  sprintId    String?          @db.Uuid
+  data        Json
+  readAt      DateTime?
+  createdAt   DateTime         @default(now())
+
+  workspace Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  // Removing a member removes their notifications.
+  member    Membership @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Cascade)
+
+  @@unique([workspaceId, id])
+  @@unique([eventId, userId])
+  @@index([workspaceId, userId, readAt, createdAt])
+}
+
+// An outgoing webhook endpoint. The signing secret is stored encrypted (AES-256-GCM with
+// WEBHOOK_SECRET_KEY) and returned in plain text only when created or rotated.
+model Webhook {
+  id                  String   @id @default(uuid(7)) @db.Uuid
+  workspaceId         String   @db.Uuid
+  url                 String
+  events              String[]
+  secretCiphertext    String
+  enabled             Boolean  @default(true)
+  // Deliveries that failed after their last retry, in a row; reset by any success.
+  consecutiveFailures Int      @default(0)
+  disabledReason      String?
+  createdById         String?  @db.Uuid
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  workspace  Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  deliveries WebhookDelivery[]
+
+  @@unique([workspaceId, id])
+  @@index([workspaceId, enabled])
+}
+
+// One event sent to one endpoint, with the outcome of its latest attempt. The body is
+// stored so every retry sends the same JSON (only the timestamp and signature change).
+// (webhookId, eventId) is unique, so a repeated fan-out job adds nothing; pings have no event.
+model WebhookDelivery {
+  id             String                @id @default(uuid(7)) @db.Uuid
+  workspaceId    String                @db.Uuid
+  webhookId      String                @db.Uuid
+  eventId        String?               @db.Uuid
+  eventType      String
+  payload        Json
+  status         WebhookDeliveryStatus @default(PENDING)
+  attempts       Int                   @default(0)
+  responseStatus Int?
+  durationMs     Int?
+  error          String?
+  lastAttemptAt  DateTime?
+  deliveredAt    DateTime?
+  createdAt      DateTime              @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  webhook   Webhook   @relation(fields: [workspaceId, webhookId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@unique([workspaceId, id])
+  @@unique([webhookId, eventId])
+  @@index([workspaceId, webhookId, createdAt])
+  @@index([status, createdAt])
+}
+
+// Built by the reports job when a sprint completes, from the scope snapshot taken at start
+// and the issue snapshot taken in the completing transaction. Unique per sprint (upserted).
+model SprintReport {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  workspaceId       String    @db.Uuid
+  sprintId          String    @db.Uuid
+  projectId         String    @db.Uuid
+  sprintName        String
+  startedAt         DateTime?
+  completedAt       DateTime
+  durationDays      Float?
+  // Null for sprints started before scope snapshots existed.
+  committedPoints   Int?
+  committedIssues   Int?
+  completedPoints   Int
+  completedIssues   Int
+  carriedOverPoints Int
+  carriedOverIssues Int
+  // Issues in the sprint at completion that were not in it when it started.
+  addedIssues       Int?
+  addedPoints       Int?
+  // Where unfinished issues went: a planned sprint's id, or null for the backlog.
+  carriedOverTo     String?   @db.Uuid
+  issues            Json
+  createdAt         DateTime  @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  sprint    Sprint    @relation(fields: [workspaceId, sprintId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@unique([workspaceId, id])
+  @@unique([workspaceId, sprintId])
+  @@index([workspaceId, projectId, completedAt])
+}
+
+// Activity in one workspace over one week (Monday 00:00 UTC to the next), counted from the
+// outbox events by the weekly-summary job.
+model WorkspaceSummary {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  workspaceId      String   @db.Uuid
+  periodStart      DateTime
+  periodEnd        DateTime
+  issuesCreated    Int
+  issuesCompleted  Int
+  commentsAdded    Int
+  sprintsCompleted Int
+  activeMembers    Int
+  createdAt        DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, id])
+  @@unique([workspaceId, periodStart])
 }

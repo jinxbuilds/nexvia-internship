@@ -4,6 +4,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from "reac
 import { ApiError } from "../api/client";
 import { keys, workspaceApi } from "../api/endpoints";
 import { useAuth } from "../auth/AuthProvider";
+import { NotificationBell } from "../components/NotificationBell";
 import { Button, ErrorState, FullPageSpinner } from "../components/ui";
 import { WorkspaceContext, type WorkspaceContextValue } from "./WorkspaceContext";
 
@@ -109,7 +110,9 @@ export function WorkspaceLayout() {
         </div>
       )}
       <SidebarLink to={`${base}/members`}>Members</SidebarLink>
+      {ctx.can("report:read") && <SidebarLink to={`${base}/reports`}>Reports</SidebarLink>}
       {ctx.can("audit:read") && <SidebarLink to={`${base}/audit`}>Audit log</SidebarLink>}
+      {ctx.can("webhook:manage") && <SidebarLink to={`${base}/settings/webhooks`}>Webhooks</SidebarLink>}
     </nav>
   );
 
@@ -133,7 +136,10 @@ export function WorkspaceLayout() {
             <WorkspaceSwitcher slug={slug} />
             <span className="hidden text-xs text-slate-500 md:inline">Your role: {ctx.workspace.role}</span>
           </div>
-          <UserMenu />
+          <div className="flex items-center gap-2">
+            <NotificationBell />
+            <UserMenu />
+          </div>
         </header>
         {menuOpen && <div className="border-b border-slate-200 bg-white p-3 lg:hidden">{nav}</div>}
         <div className="flex">

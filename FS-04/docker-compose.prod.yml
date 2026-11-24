@@ -12,6 +12,8 @@ x-api-env: &api-env
   NODE_ENV: production
   DATABASE_URL: postgresql://${POSTGRES_USER:-fs04}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in FS-04/.env}@postgres:5432/fs04_prod
   REDIS_URL: redis://redis:6379
+  QUEUE_PREFIX: fs04
+  WEBHOOK_SECRET_KEY: ${WEBHOOK_SECRET_KEY:?set WEBHOOK_SECRET_KEY in FS-04/.env}
   JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in FS-04/.env}
   JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
 
@@ -31,7 +33,7 @@ services:
       timeout: 3s
       retries: 10
 
-  # Not used by the API yet; the BullMQ workers (notifications, webhooks, reports) arrive in P1.
+  # BullMQ queues; the workers run inside the api container.
   redis:
     image: redis:7-alpine
     restart: unless-stopped
