@@ -1,8 +1,10 @@
+import { Worker } from "bullmq";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { env } from "../src/config/env.js";
 import { prisma } from "../src/lib/prisma.js";
 import { reconcileTranscodes } from "../src/modules/videos/transcode.service.js";
 import { createJobStarter, setTranscodeJobStarter, transcodeJobStarter, type JobStarter } from "../src/queue/job-starter.js";
-import { transcodeQueue } from "../src/queue/transcode-queue.js";
+import { TRANSCODE_QUEUE, transcodeQueue, workerConnection } from "../src/queue/transcode-queue.js";
 import { addLesson, addSection, createCourse, registerUser, uploadVideo } from "./helpers.js";
 
 const RESOURCE_ID = "/subscriptions/sub-1/resourceGroups/rg-test/providers/Microsoft.App/jobs/job-test";
@@ -117,5 +119,24 @@ describe("starting the worker from the API", () => {
     await transcodeQueue().obliterate({ force: true });
     await reconcileTranscodes();
     expect(started).toEqual([]);
+  });
+
+  it("reconciliation starts no second execution while the job is being processed", async () => {
+    const { instructor, lesson } = await videoLesson();
+    const { assetId } = await uploadVideo(instructor, lesson.id);
+    // A running execution: the job is active and locked, the asset PROCESSING.
+    const worker = new Worker(TRANSCODE_QUEUE, null, { connection: workerConnection(), prefix: env.QUEUE_PREFIX, autorun: false });
+    try {
+      expect((await worker.getNextJob("test-token", { block: false }))?.id).toBe(assetId);
+      await prisma.videoAsset.update({ where: { id: assetId }, data: { status: "PROCESSING", transcodeAttempts: 1, processingStartedAt: new Date() } });
+
+      setTranscodeJobStarter(recording);
+      const result = await reconcileTranscodes();
+      expect(result.queued).toBe(1); // the re-add is a no-op for the active job id
+      expect(await transcodeQueue().getJobCounts("wait", "active")).toEqual({ wait: 0, active: 1 });
+      expect(started).toEqual([]);
+    } finally {
+      await worker.close(true);
+    }
   });
 });
