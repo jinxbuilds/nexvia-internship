@@ -79,6 +79,7 @@ async function snapshot(workspaceId: string) {
     comments: await prisma.comment.findMany({ where, orderBy }),
     attachments: await prisma.attachment.findMany({ where, orderBy }),
     auditLogs: await prisma.auditLog.findMany({ where, orderBy }),
+    domainEvents: await prisma.domainEvent.findMany({ where, orderBy }),
   };
   return JSON.stringify(data);
 }

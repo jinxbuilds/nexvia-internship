@@ -97,6 +97,7 @@ model Workspace {
   auditLogs           AuditLog[]
   comments            Comment[]
   attachments         Attachment[]
+  domainEvents        DomainEvent[]
 }
 
 model Membership {
@@ -329,4 +330,22 @@ model AuditLog {
   @@unique([workspaceId, id])
   @@index([workspaceId, createdAt])
   @@index([workspaceId, entityType, entityId])
+}
+
+// Transactional outbox: written in the same transaction as the change it describes,
+// then handed to the BullMQ queues after commit. Rows with dispatchedAt = null are
+// picked up again by the reconcile step (worker start-up, Redis reconnect, hourly).
+model DomainEvent {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  workspaceId  String    @db.Uuid
+  type         String
+  actorId      String?   @db.Uuid
+  payload      Json
+  createdAt    DateTime  @default(now())
+  dispatchedAt DateTime?
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, id])
+  @@index([dispatchedAt, createdAt])
 }

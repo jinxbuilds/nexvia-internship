@@ -14,6 +14,7 @@ export const TENANT_MODELS: ReadonlySet<string> = new Set([
   "Comment",
   "Attachment",
   "AuditLog",
+  "DomainEvent",
 ]);
 
 const WHERE_OPERATIONS = new Set([
