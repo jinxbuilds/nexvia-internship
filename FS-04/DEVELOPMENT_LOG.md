@@ -51,7 +51,7 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 | Invitations (email invite flow; model `Invitation`) | Planned |
 | Webhooks (HMAC-SHA256 over timestamp.body, 5 attempts with exponential backoff, delivery log, auto-disable after 5 failed deliveries, SSRF guard with pinned DNS, encrypted secrets; settings page) — BullMQ | Completed and tested (in production since 2026-11-24) |
 | Background jobs: in-app notifications (assigned, comment, @mention, sprint started/completed; bell), sprint reports + CSV, weekly summary (Mondays 00:00 UTC), hourly maintenance — BullMQ + transactional outbox | Completed and tested (in production since 2026-11-24) |
-| Stripe Billing in test mode + plan limits (Free: 2 projects, 5 members) | Planned |
+| Billing in test mode + plan limits (Free: 2 projects, 5 members; Pro ₹999/month: unlimited projects, 50 members) — Razorpay (demo provider), Stripe kept but not demoed | Implemented, tested with provider fixtures; not yet run against Razorpay or deployed (Subscriptions not enabled on the Razorpay account) |
 | Production API image (multi-stage, non-root, healthcheck, `prisma migrate deploy` on start) + `docker-compose.prod.yml` | Completed and tested |
 | Client production config: `VITE_API_BASE_URL`, `vercel.json` (`/api/*` rewrite + SPA fallback) | Partially implemented (backend host in `vercel.json` is a placeholder until the API is deployed) |
 | GitHub Actions (test + deploy) | Planned |
@@ -495,3 +495,44 @@ Branch `feat/fs04-jobs`, five commits. Each one passed the full server and clien
   - The first `weekly-summary` run is due Monday 30 Nov 00:00 UTC.
   - Auto-disable after 5 failed deliveries was not forced in production (covered by the server tests).
 - **Status:** webhooks and background jobs are **Completed and tested** in production.
+
+### 2026-11-25 — P1: billing in test mode (Razorpay; Stripe kept) and plan limits
+
+Branch `feat/fs04-billing`.
+
+- **Provider change.** Stripe onboarding in India is invite-only, so **Razorpay (test mode)** is the demo provider. The Stripe implementation written first is kept behind the same interface (`BILLING_PROVIDER=stripe`) with its own tests; it is not demoed. Documented in `CLAUDE.md` and `FS-04/README.md`.
+- **Data.** One migration `billing`:
+  - enums `Plan`, `SubscriptionStatus`, `BillingProvider`;
+  - `Subscription`: one per workspace, provider-neutral ids, `lastEventAt` so out-of-order events are ignored;
+  - `ProcessedBillingEvent`: provider + event id, for idempotency;
+  - `AuditLog.actorId` is now nullable: changes made by provider webhooks are recorded with a system actor.
+  - A first, uncommitted Stripe-only migration was undone in the local dev and test databases only (its tables, enums and migration row). Demo data was kept.
+- **Plans and limits.**
+  - One config module: `server/src/billing/plans.ts`.
+  - Creating a project or adding a member over the limit returns **402 `PLAN_LIMIT_REACHED`** with the limit, the current count and a link to the Billing page. The workspace row is locked, so concurrent creates cannot overshoot.
+  - **Downgrade:** nothing is deleted. New projects or members above the Free limit are blocked until the workspace is back under the limit or upgrades again.
+  - `past_due` keeps Pro while the provider retries the payment.
+- **Razorpay.**
+  - Setup script `npm run razorpay:setup`: refuses keys that are not `rzp_test_`; finds or creates the Pro plan (INR 999/month, tagged `notes.app=fs04`).
+  - Checkout creates the workspace's subscription, or reuses its unpaid one. The page opens checkout.js.
+  - The server checks the payment signature (HMAC-SHA256 of `payment_id|subscription_id`, constant-time comparison) and that the subscription belongs to this workspace, then reads it from Razorpay.
+  - OWNER-only "Cancel at end of billing cycle" through the API (Razorpay has no customer portal).
+  - Webhook `/api/billing/webhook`: `X-Razorpay-Signature` over the raw body; idempotent by `x-razorpay-event-id`; handles `subscription.activated/charged/pending/halted/cancelled/completed` and `payment.failed`.
+  - Status mapping: created/authenticated → incomplete, pending → past_due, halted → unpaid, cancelled/completed → canceled.
+- **Audit and events.** Every billing change writes an audit row (`entityType=billing`) and a domain event (`billing.subscription_updated`, `billing.payment_failed`, `billing.payment_succeeded`). Workspace webhooks can subscribe to these events.
+- **Permissions.** `billing:read` (all roles: plan, status, usage) and `billing:manage` (OWNER: checkout, confirm, cancel, portal). The billing routes are in the cross-tenant suite.
+- **Client.**
+  - Billing page (`/w/:slug/settings/billing`, sidebar link): plan, status badge, usage bars, plan comparison in the provider's currency.
+  - Razorpay Checkout; cancel with a confirmation; notices for a closed payment window or a failed payment.
+  - 402 errors on the Projects and Members pages link to the Billing page.
+  - The `acme-demo` over-limit note names Razorpay's test card for subscriptions.
+- **Env (names only).**
+  - Razorpay: `BILLING_PROVIDER`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`.
+  - Stripe: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `APP_BASE_URL`.
+  - A random webhook secret was generated into `FS-04/.env` (local) and `FS-04/.env.production.local` (production). Neither is committed or printed.
+- **Tests.**
+  - Server 211/211 (18 files). `billing.test.ts` covers Razorpay: payment and webhook signatures (valid, invalid, replayed), every handled event, out-of-order events, cancel, RBAC, tenant isolation, limits at the boundary, downgrade and env checks. `billing-stripe.test.ts` covers Stripe.
+  - Client 68/68 (10 files).
+  - Provider APIs are faked; signature checks and event mapping are real.
+- **Not done yet.** `npm run razorpay:setup` against the account fails: the key pair is valid (Payments API 200), but the Plans API answers 401 because **Subscriptions is not enabled** on the Razorpay account. Until it is, there is no plan, no local test checkout, no deployment and no dashboard webhook.
+- **Status:** **Implemented, tested with fixtures; not yet run against Razorpay.**
