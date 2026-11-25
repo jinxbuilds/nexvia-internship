@@ -104,6 +104,7 @@ async function snapshot(workspaceId: string) {
     webhookDeliveries: await prisma.webhookDelivery.findMany({ where, orderBy }),
     sprintReports: await prisma.sprintReport.findMany({ where, orderBy }),
     weeklySummaries: await prisma.workspaceSummary.findMany({ where, orderBy }),
+    subscriptions: await prisma.subscription.findMany({ where, orderBy }),
   };
   return JSON.stringify(data);
 }
@@ -146,6 +147,10 @@ function validBody(key: string, a: Fixture): object | undefined {
     "PATCH /webhooks/:webhookId": { events: ["issue.updated"] },
     "POST /webhooks/:webhookId/rotate-secret": {},
     "POST /webhooks/:webhookId/test": {},
+    "POST /billing/checkout": {},
+    "POST /billing/checkout/confirm": { paymentId: "pay_Test", subscriptionId: "sub_Test", signature: "0".repeat(64) },
+    "POST /billing/cancel": {},
+    "POST /billing/portal": {},
   };
   return bodies[key];
 }
@@ -254,6 +259,11 @@ describe("cross-tenant isolation", () => {
         "GET /reports/sprints/:sprintId",
         "GET /reports/sprints/:sprintId/csv",
         "GET /reports/weekly",
+        "GET /billing",
+        "POST /billing/checkout",
+        "POST /billing/checkout/confirm",
+        "POST /billing/cancel",
+        "POST /billing/portal",
       ].sort(),
     );
   });

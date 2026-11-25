@@ -46,6 +46,10 @@ export const PERMISSIONS = {
 
   // Webhook endpoints, their secrets and delivery logs.
   "webhook:manage": ADMINS,
+
+  // Plan, status and usage are visible to every member; only owners change the subscription.
+  "billing:read": ALL,
+  "billing:manage": OWNERS,
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Permission = keyof typeof PERMISSIONS;

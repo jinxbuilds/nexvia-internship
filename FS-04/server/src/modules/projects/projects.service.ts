@@ -1,3 +1,4 @@
+import { assertWithinLimit } from "../../billing/limits.js";
 import { diff, writeAudit } from "../../lib/audit.js";
 import { conflict, notFound } from "../../lib/errors.js";
 import type { TenantTx } from "../../lib/tenant-prisma.js";
@@ -41,6 +42,7 @@ export async function get(ctx: TenantContext, projectId: string) {
 /** Creates the project together with its default workflow and a default board. */
 export async function create(ctx: TenantContext, input: CreateProjectInput) {
   return ctx.db.$transaction(async (tx) => {
+    await assertWithinLimit(tx, ctx, "projects");
     const taken = await tx.project.findFirst({ where: { key: input.key }, select: { id: true } });
     if (taken) throw conflict(`Project key ${input.key} is already used in this workspace`, "KEY_TAKEN");
 

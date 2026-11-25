@@ -1,6 +1,7 @@
 import request from "supertest";
 import { expect } from "vitest";
 import { createApp } from "../src/app.js";
+import { prisma } from "../src/lib/prisma.js";
 import type { Role } from "../src/generated/prisma/client.js";
 
 export const app = createApp({ authRateLimit: { windowMs: 60_000, limit: 10_000 } });
@@ -101,4 +102,14 @@ export async function setupWorkspace(name = "Acme", key = "PROJ") {
   const project = await createProject(owner, workspace.slug, key);
   const base = `/api/w/${workspace.slug}`;
   return { owner, workspace, project, base };
+}
+
+/**
+ * Puts a workspace on an active Pro subscription directly in the database, for tests about
+ * something other than billing that need more than the Free plan's limits.
+ */
+export async function grantPro(workspaceId: string) {
+  await prisma.subscription.create({
+    data: { workspaceId, provider: "RAZORPAY", plan: "PRO", status: "active", providerSubscriptionId: `sub_test_${workspaceId.replaceAll("-", "")}` },
+  });
 }

@@ -1,5 +1,5 @@
 import type { Prisma } from "../generated/prisma/client.js";
-import type { TenantContext } from "../types/express.js";
+import type { ActorContext } from "./audit.js";
 import type { TenantTx } from "./tenant-prisma.js";
 
 /** Events that workspace webhooks can subscribe to. */
@@ -10,6 +10,9 @@ export const WEBHOOK_EVENTS = [
   "comment.created",
   "sprint.started",
   "sprint.completed",
+  "billing.subscription_updated",
+  "billing.payment_failed",
+  "billing.payment_succeeded",
 ] as const;
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 
@@ -27,7 +30,7 @@ export interface RecordedEvent {
  */
 export async function recordEvent(
   tx: TenantTx,
-  ctx: TenantContext,
+  ctx: ActorContext,
   type: EventType,
   payload: Record<string, unknown>,
 ): Promise<RecordedEvent> {

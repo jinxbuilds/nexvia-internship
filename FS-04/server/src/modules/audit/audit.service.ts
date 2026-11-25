@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { TenantContext } from "../../types/express.js";
 
 export const listAuditQuery = z.object({
-  entityType: z.enum(["workspace", "member", "project", "board", "workflow", "issue", "comment", "attachment", "sprint"]).optional(),
+  entityType: z.enum(["workspace", "member", "project", "board", "workflow", "issue", "comment", "attachment", "sprint", "webhook", "billing"]).optional(),
   entityId: z.uuid().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   /** Return entries older than this entry id (ids are time-ordered UUIDv7). */
