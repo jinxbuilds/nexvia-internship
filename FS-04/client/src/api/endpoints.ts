@@ -3,6 +3,9 @@ import type {
   AppNotification,
   Attachment,
   AuditEntry,
+  BillingOverview,
+  CheckoutStart,
+  RazorpayPaymentResult,
   Board,
   BoardKind,
   BoardView,
@@ -59,6 +62,7 @@ export const keys = {
   sprintReports: (slug: string) => ["w", slug, "reports", "sprints"] as const,
   sprintReport: (slug: string, sprintId: string) => ["w", slug, "reports", "sprints", sprintId] as const,
   weekly: (slug: string) => ["w", slug, "reports", "weekly"] as const,
+  billing: (slug: string) => ["w", slug, "billing"] as const,
 };
 
 // --- auth ---
@@ -230,4 +234,18 @@ export const reportApi = {
   sprintCsvUrl: (slug: string, sprintId: string) =>
     new URL(`/api${w(slug)}/reports/sprints/${sprintId}/csv`, apiBase()).toString(),
   weekly: (slug: string) => api<{ data: WeeklySummary[] }>(`${w(slug)}/reports/weekly`),
+};
+
+// --- billing (read: every member; checkout, confirm, cancel and portal: OWNER) ---
+export const billingApi = {
+  overview: (slug: string) => api<BillingOverview>(`${w(slug)}/billing`),
+  /** Starts checkout for the Pro plan: Razorpay Checkout options, or a hosted page URL (Stripe). */
+  checkout: (slug: string) => api<CheckoutStart>(`${w(slug)}/billing/checkout`, { method: "POST", body: {} }),
+  /** Razorpay: the server verifies the payment signature and applies the subscription. */
+  confirm: (slug: string, body: RazorpayPaymentResult) =>
+    api<BillingOverview>(`${w(slug)}/billing/checkout/confirm`, { method: "POST", body }),
+  /** Cancels at the end of the current billing cycle. */
+  cancel: (slug: string) => api<BillingOverview>(`${w(slug)}/billing/cancel`, { method: "POST", body: {} }),
+  /** Stripe only: URL of the Customer Portal. */
+  portal: (slug: string) => api<{ url: string }>(`${w(slug)}/billing/portal`, { method: "POST", body: {} }),
 };

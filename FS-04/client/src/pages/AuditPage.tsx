@@ -5,7 +5,7 @@ import { auditApi, keys } from "../api/endpoints";
 import { Button, EmptyState, ErrorState, PageHeader, Spinner } from "../components/ui";
 import { useWorkspace } from "../workspace/WorkspaceContext";
 
-const ENTITY_TYPES = ["", "workspace", "member", "project", "board", "workflow", "issue", "comment", "attachment", "sprint"] as const;
+const ENTITY_TYPES = ["", "workspace", "member", "project", "board", "workflow", "issue", "comment", "attachment", "sprint", "webhook", "billing"] as const;
 const PAGE_SIZE = 50;
 
 function Json({ value }: { value: unknown }) {
@@ -63,7 +63,7 @@ export function AuditPage() {
               {entries.map((e) => (
                 <tr key={e.id}>
                   <td className="whitespace-nowrap px-3 py-2 text-slate-600">{new Date(e.createdAt).toLocaleString()}</td>
-                  <td className="px-3 py-2">{e.actor.name}</td>
+                  <td className="px-3 py-2">{e.actor?.name ?? <span className="text-slate-500">System</span>}</td>
                   <td className="px-3 py-2">
                     <code className="text-xs">{e.action}</code>
                     <div className="text-xs text-slate-400">

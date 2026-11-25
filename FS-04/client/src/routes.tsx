@@ -2,6 +2,7 @@ import { Link, Outlet, type RouteObject } from "react-router";
 import { AuthProvider } from "./auth/AuthProvider";
 import { GuestOnly, HomeRedirect, RequireAuth } from "./auth/guards";
 import { AuditPage } from "./pages/AuditPage";
+import { BillingPage } from "./pages/BillingPage";
 import { LoginPage } from "./pages/auth/LoginPage";
 import { RegisterPage } from "./pages/auth/RegisterPage";
 import { BacklogPage } from "./pages/BacklogPage";
@@ -54,6 +55,7 @@ export const routes: RouteObject[] = [
               { path: "audit", element: <AuditPage /> },
               { path: "reports", element: <ReportsPage /> },
               { path: "settings/webhooks", element: <WebhooksPage /> },
+              { path: "settings/billing", element: <BillingPage /> },
               { path: "p/:projectId/board", element: <BoardPage /> },
               { path: "p/:projectId/backlog", element: <BacklogPage /> },
               { path: "p/:projectId/settings/workflow", element: <WorkflowPage /> },

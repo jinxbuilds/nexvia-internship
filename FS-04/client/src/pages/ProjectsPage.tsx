@@ -4,9 +4,9 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useNavigate } from "react-router";
 import { z } from "zod";
-import { errorMessage } from "../api/client";
 import { keys, projectApi } from "../api/endpoints";
-import { Banner, Button, EmptyState, ErrorState, Field, inputClass, Modal, PageHeader, Spinner } from "../components/ui";
+import { ApiErrorBanner } from "../components/ApiErrorBanner";
+import { Button, EmptyState, ErrorState, Field, inputClass, Modal, PageHeader, Spinner } from "../components/ui";
 import { useWorkspace } from "../workspace/WorkspaceContext";
 
 const schema = z.object({
@@ -40,7 +40,7 @@ function CreateProjectDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="New project" onClose={onClose}>
       <form onSubmit={handleSubmit((v) => create.mutate(v))} className="space-y-4" noValidate>
-        {create.error && <Banner>{errorMessage(create.error)}</Banner>}
+        {create.error && <ApiErrorBanner error={create.error} />}
         <Field label="Name" error={errors.name?.message}>
           {(id) => <input id={id} className={inputClass} {...register("name")} />}
         </Field>
