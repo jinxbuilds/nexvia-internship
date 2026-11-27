@@ -1,6 +1,7 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { DisconnectReason } from "livekit-client";
+import { EventEmitter } from "node:events";
+import { DisconnectReason, RoomEvent } from "livekit-client";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveJoin, LiveSession } from "../api/types";
@@ -9,17 +10,21 @@ import { apiError, courseDetail, makeUser, renderApp, signedInAs } from "./utils
 
 // jsdom has no WebRTC: the room component is replaced by a stand-in that records its props and lets a
 // test trigger a disconnect. The grants themselves are verified on the server by decoding the token.
-const room = vi.hoisted(() => ({ props: null as null | { serverUrl: string; token: string; audio: boolean; video: boolean; onDisconnected: (reason?: unknown) => void } }));
+const room = vi.hoisted(() => ({ fake: null as unknown as { remoteParticipants: Map<string, unknown>; on: (...a: unknown[]) => void; off: (...a: unknown[]) => void; emit: (...a: unknown[]) => void }, props: null as null | { serverUrl: string; token: string; audio: boolean; video: boolean; onDisconnected: (reason?: unknown) => void } }));
 vi.mock("@livekit/components-react", () => ({
   LiveKitRoom: (props: NonNullable<typeof room.props> & { children: React.ReactNode }) => {
     room.props = props;
     return <div data-testid="room">{props.children}</div>;
   },
   VideoConference: () => <div>video grid and chat</div>,
+  useRoomContext: () => room.fake,
 }));
 vi.mock("@livekit/components-styles", () => ({}));
 beforeEach(() => {
   room.props = null;
+  // Stand-in for the LiveKit Room: the remote participants and the events ClassPresence listens to.
+  const emitter = new EventEmitter();
+  room.fake = Object.assign(emitter, { remoteParticipants: new Map<string, unknown>() }) as unknown as typeof room.fake;
 });
 
 const SESSION = "11111111-1111-4111-8111-111111111111";
@@ -82,6 +87,36 @@ describe("live room: joining", () => {
     renderApp(`/live/${SESSION}`);
     await waitFor(() => expect(screen.queryByTestId("room")).not.toBeInTheDocument());
     expect(room.props).toBeNull();
+  });
+});
+
+describe("live room: who is in the class (instructor)", () => {
+  const participant = (identity: string, name: string) => ({ identity, name });
+
+  it("lists attendees and announces who joins and who leaves", async () => {
+    signedInAs(makeUser("INSTRUCTOR"));
+    server.use(http.post(`/api/live-sessions/${SESSION}/token`, () => HttpResponse.json(joinBody("INSTRUCTOR"))));
+    renderApp(`/live/${SESSION}`);
+    expect(await screen.findByText("No students in the class yet.")).toBeInTheDocument();
+
+    const priya = participant("s-1", "Priya Sharma");
+    room.fake.remoteParticipants.set("s-1", priya);
+    act(() => room.fake.emit(RoomEvent.ParticipantConnected, priya));
+    expect(await screen.findByText("Priya Sharma joined the class")).toBeInTheDocument();
+    expect(screen.getByTestId("attendees")).toHaveTextContent("In class (1): Priya Sharma");
+
+    room.fake.remoteParticipants.delete("s-1");
+    act(() => room.fake.emit(RoomEvent.ParticipantDisconnected, priya));
+    expect(await screen.findByText("Priya Sharma left the class")).toBeInTheDocument();
+    expect(screen.getByText("No students in the class yet.")).toBeInTheDocument();
+  });
+
+  it("does not show the attendee list to students", async () => {
+    signedInAs(makeUser("STUDENT"));
+    server.use(http.post(`/api/live-sessions/${SESSION}/token`, () => HttpResponse.json(joinBody("STUDENT"))));
+    renderApp(`/live/${SESSION}`);
+    await screen.findByText("video grid and chat");
+    expect(screen.queryByTestId("attendees")).not.toBeInTheDocument();
   });
 });
 

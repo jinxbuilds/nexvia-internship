@@ -7,6 +7,7 @@ import { Link, useParams } from "react-router";
 import { isApiError } from "../api/client";
 import { instructor, live } from "../api/endpoints";
 import { Alert, Button, ErrorState, PageSpinner, errorMessage } from "../components/ui";
+import { ClassPresence } from "./ClassPresence";
 
 type Outcome = { kind: "left" } | { kind: "ended" } | { kind: "lost" };
 
@@ -84,6 +85,7 @@ export function LiveRoomPage() {
           }}
           style={{ height: "100%" }}
         >
+          {isInstructor && <ClassPresence />}
           <VideoConference />
         </LiveKitRoom>
       </div>
