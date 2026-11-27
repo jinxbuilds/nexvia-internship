@@ -1,4 +1,4 @@
-import { AccessToken, RoomServiceClient, TwirpError, type VideoGrant } from "livekit-server-sdk";
+import { AccessToken, RoomServiceClient, ServerError, type VideoGrant } from "livekit-server-sdk";
 import { env } from "../../config/env.js";
 import { serviceUnavailable } from "../../lib/errors.js";
 
@@ -30,6 +30,9 @@ export async function createJoinToken(input: { roomName: string; role: LiveRole;
   return { token: await token.toJwt(), url };
 }
 
+/** LiveKit answers 404 / "not_found" for a room that does not exist (nobody ever joined it). */
+export const isRoomNotFound = (err: unknown) => err instanceof ServerError && (err.status === 404 || err.code === "not_found");
+
 /** The server-side part of LiveKit that needs the network; replaceable in tests. */
 export interface RoomControl {
   /** Disconnects everyone and removes the room. A room nobody ever joined is not an error. */
@@ -44,7 +47,7 @@ const livekitRooms: RoomControl = {
     try {
       await client.deleteRoom(roomName);
     } catch (err) {
-      if (err instanceof TwirpError && err.code === "not_found") return;
+      if (isRoomNotFound(err)) return;
       throw err;
     }
   },

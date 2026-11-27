@@ -3,7 +3,8 @@ import request from "supertest";
 import { beforeEach, describe, expect, it } from "vitest";
 import { env } from "../src/config/env.js";
 import { prisma } from "../src/lib/prisma.js";
-import { setRoomControl } from "../src/modules/live/livekit.js";
+import { ServerError } from "livekit-server-sdk";
+import { isRoomNotFound, setRoomControl } from "../src/modules/live/livekit.js";
 import { app, createAdmin, enroll, publishedCourse, registerUser, type TestUser } from "./helpers.js";
 
 type Published = Awaited<ReturnType<typeof publishedCourse>>;
@@ -235,5 +236,14 @@ describe("join token", () => {
       expect(late.status).toBe(403);
       expect(late.body.error.message).toMatch(/ended/);
     }
+  });
+});
+
+describe("LiveKit error mapping", () => {
+  it("treats a missing room as already deleted, and nothing else", () => {
+    expect(isRoomNotFound(new ServerError("not found", "room does not exist", 404, "not_found"))).toBe(true);
+    expect(isRoomNotFound(new ServerError("not found", "no such room", 404))).toBe(true);
+    expect(isRoomNotFound(new ServerError("unauthorized", "invalid token", 401))).toBe(false);
+    expect(isRoomNotFound(new Error("network down"))).toBe(false);
   });
 });
