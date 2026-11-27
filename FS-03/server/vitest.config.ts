@@ -23,7 +23,13 @@ export default defineConfig({
     // All files share one database, so they run one after another.
     fileParallelism: false,
     // Jobs go to the same Redis as development, under their own key prefix.
-    env: { NODE_ENV: "test", DATABASE_URL: testUrl, UPLOADS_DIR: testUploads, QUEUE_PREFIX: "fs03-test" },
+    env: { NODE_ENV: "test", DATABASE_URL: testUrl, UPLOADS_DIR: testUploads, QUEUE_PREFIX: "fs03-test",
+      // Fixed test-mode credentials: payment tests sign requests with these and never reach Razorpay.
+      RAZORPAY_KEY_ID: "rzp_test_unitkey",
+      RAZORPAY_KEY_SECRET: "unit_test_key_secret",
+      RAZORPAY_WEBHOOK_SECRET: "unit_test_webhook_secret_0123456789",
+      APP_BASE_URL: "https://fs03.example.test",
+    },
     testTimeout: 30_000,
     hookTimeout: 60_000,
   },

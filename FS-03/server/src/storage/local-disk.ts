@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { copyFile, mkdir, open, rename, rm, rmdir, stat } from "node:fs/promises";
+import { copyFile, mkdir, open, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -50,6 +50,23 @@ export class LocalDiskStorage implements StorageService {
     const finalPath = this.pathFor(key);
     await mkdir(path.dirname(finalPath), { recursive: true });
     await copyFile(filePath, finalPath);
+  }
+
+  async putObject(key: string, body: Buffer): Promise<void> {
+    const finalPath = this.pathFor(key);
+    await mkdir(path.dirname(finalPath), { recursive: true });
+    const partPath = `${finalPath}.${randomBytes(4).toString("hex")}.part`;
+    await writeFile(partPath, body);
+    await rename(partPath, finalPath);
+  }
+
+  async getObject(key: string): Promise<Buffer> {
+    return readFile(this.pathFor(key));
+  }
+
+  /** Local files are downloaded through the API (`/api/certificates/:id/file`). */
+  async downloadUrl(): Promise<null> {
+    return null;
   }
 
   async save(key: string, source: Readable): Promise<{ sizeBytes: number }> {

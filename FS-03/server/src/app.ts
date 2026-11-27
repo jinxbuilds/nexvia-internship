@@ -9,7 +9,9 @@ import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
 import { authRouter, type AuthRateLimit } from "./modules/auth/auth.routes.js";
 import { catalogRouter } from "./modules/catalog/catalog.routes.js";
 import { instructorRouter } from "./modules/instructor/instructor.routes.js";
+import { certificatesRouter } from "./modules/certificates/certificates.routes.js";
 import { learnRouter, lessonsRouter } from "./modules/learning/learning.routes.js";
+import { paymentsWebhookRouter } from "./modules/payments/payments.routes.js";
 import { reviewRouter } from "./modules/review/review.routes.js";
 
 export interface AppOptions {
@@ -25,6 +27,8 @@ export function createApp(options: AppOptions = {}) {
   app.set("trust proxy", options.trustProxyHops ?? env.TRUST_PROXY_HOPS);
 
   app.use(helmet());
+  // Before express.json(): the Razorpay webhook signature is computed over the raw body.
+  app.use("/api/payments/webhook", paymentsWebhookRouter);
   // Only application/json bodies are parsed here; video uploads are streamed raw.
   app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
@@ -41,6 +45,7 @@ export function createApp(options: AppOptions = {}) {
   app.use("/api/admin", reviewRouter);
   app.use("/api/learn", learnRouter);
   app.use("/api/lessons", lessonsRouter);
+  app.use("/api/certificates", certificatesRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

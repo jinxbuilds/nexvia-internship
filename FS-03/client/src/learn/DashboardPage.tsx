@@ -4,6 +4,7 @@ import { learn } from "../api/endpoints";
 import type { MyEnrollment } from "../api/types";
 import { Badge, Card, EmptyState, ErrorState, PageHeader, PageSpinner, ProgressBar } from "../components/ui";
 import { levelLabel } from "../lib/format";
+import { CertificateDownload } from "./CertificateAction";
 
 export function DashboardPage() {
   const enrollments = useQuery({ queryKey: ["enrollments"], queryFn: learn.enrollments });
@@ -54,6 +55,7 @@ function EnrollmentCard({ enrollment: e }: { enrollment: MyEnrollment }) {
         <p className="text-sm text-slate-600">
           {percent}% complete · {completedLessons} of {totalLessons} lessons
         </p>
+        {e.certificate && <CertificateDownload certificate={e.certificate} />}
         <Link
           to={continueTo}
           className="inline-flex w-full items-center justify-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"

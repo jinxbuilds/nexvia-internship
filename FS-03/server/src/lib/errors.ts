@@ -24,3 +24,4 @@ export const unsupportedMediaType = (message: string) =>
   new HttpError(415, "UNSUPPORTED_MEDIA_TYPE", message);
 export const unprocessable = (message: string, details?: unknown, code = "UNPROCESSABLE") =>
   new HttpError(422, code, message, details);
+export const serviceUnavailable = (message: string, code = "SERVICE_UNAVAILABLE") => new HttpError(503, code, message);

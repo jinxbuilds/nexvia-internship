@@ -7,6 +7,7 @@ import { useAuth } from "../auth/context";
 import { LessonIcon } from "../components/LessonIcon";
 import { Alert, Button, EmptyState, ErrorState, PageSpinner, ProgressBar, cx, errorMessage } from "../components/ui";
 import { formatDuration } from "../lib/format";
+import { CertificateBanner } from "../learn/CertificateAction";
 import { QuizLesson } from "./QuizLesson";
 import { TextLesson } from "./TextLesson";
 import { VideoLesson } from "./VideoLesson";
@@ -62,6 +63,7 @@ function Player({ course, lessons, lessonId }: { course: PlayerCourse; lessons: 
           {sidebarOpen ? "Hide lessons" : "Show lessons"}
         </Button>
       </div>
+      {isLearner && course.progress?.percent === 100 && <CertificateBanner courseId={course.id} />}
       {!isLearner && (
         <div className="mb-4">
           <Alert tone="info">Preview mode: you are viewing this course as its {course.viewer === "OWNER" ? "instructor" : "reviewer"}. Progress is not recorded.</Alert>

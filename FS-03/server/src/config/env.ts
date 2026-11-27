@@ -62,6 +62,22 @@ const envSchema = z.object({
   // Injected by Container Apps when the app has a managed identity.
   IDENTITY_ENDPOINT: z.url().optional(),
   IDENTITY_HEADER: z.string().min(1).optional(),
+
+  // Razorpay Checkout for paid courses. Test mode only: a key id that is not rzp_test_ is refused.
+  // The account is shared with FS-04, so every FS-03 order carries notes.app = "fs03".
+  RAZORPAY_KEY_ID: z
+    .string()
+    .min(1)
+    .refine((v) => v.startsWith("rzp_test_"), "RAZORPAY_KEY_ID must be a test-mode key id (rzp_test_...)")
+    .optional(),
+  RAZORPAY_KEY_SECRET: z.string().min(8).optional(),
+  // Secret entered when creating the webhook in the Razorpay dashboard.
+  RAZORPAY_WEBHOOK_SECRET: z.string().min(16, "RAZORPAY_WEBHOOK_SECRET must be at least 16 characters").optional(),
+
+  // Public address of the web app; printed on certificates as the verification link.
+  APP_BASE_URL: z.url().optional(),
+  // How long a certificate download link stays valid.
+  CERTIFICATE_URL_TTL_SECONDS: z.coerce.number().int().min(10).max(3600).default(300),
 }).superRefine((value, ctx) => {
   if (value.STORAGE_DRIVER !== "s3") return;
   // The CloudFront values are checked by the API at start-up (requirePlaybackSigning): the

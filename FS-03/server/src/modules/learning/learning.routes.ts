@@ -1,6 +1,9 @@
 import { Router } from "express";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
 import * as videos from "../videos/videos.controller.js";
+import * as certificates from "../certificates/certificates.service.js";
+import { parseId } from "../../lib/validation.js";
+import { userOf } from "../../middleware/auth.js";
 import * as c from "./learning.controller.js";
 
 /** Mounted at /api/learn. */
@@ -8,6 +11,9 @@ export const learnRouter = Router();
 learnRouter.use(requireAuth);
 learnRouter.get("/enrollments", requireRole("STUDENT"), c.myEnrollments);
 learnRouter.get("/courses/:courseId", c.coursePlayer);
+learnRouter.get("/courses/:courseId/certificate", requireRole("STUDENT"), async (req, res) => {
+  res.json(await certificates.mine(userOf(req).id, parseId(req.params.courseId, "Course")));
+});
 
 /**
  * Mounted at /api/lessons. Lesson access (enrolled student, the course's

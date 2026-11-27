@@ -2,6 +2,7 @@ import { assertEditable, assertLearner, findOwnedLesson, loadLessonForViewer } f
 import { conflict, notFound } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
 import { courseProgress, markLessonComplete } from "../../lib/progress.js";
+import { issueIfComplete } from "../certificates/certificates.service.js";
 import type { AuthUser } from "../../types/express.js";
 import { gradeAttempt, validateAnswers } from "./grading.js";
 import type { SaveQuizInput, SubmitAttemptInput } from "./quizzes.schemas.js";
@@ -125,7 +126,7 @@ export async function submitAttempt(lessonId: string, user: AuthUser, input: Sub
   validateAnswers(quiz.questions, input.answers);
   const result = gradeAttempt(quiz.questions, input.answers, quiz.passingScore);
 
-  return prisma.$transaction(async (tx) => {
+  const outcome = await prisma.$transaction(async (tx) => {
     const attempt = await tx.quizAttempt.create({
       data: { quizId: quiz.id, userId: user.id, answers: input.answers, ...result },
       select: attemptSelect,
@@ -143,6 +144,9 @@ export async function submitAttempt(lessonId: string, user: AuthUser, input: Sub
       courseProgress: await courseProgress(user.id, course.id, tx),
     };
   });
+  // After the commit, so the certificate sees the completed quiz lesson.
+  if (outcome.lessonCompleted) await issueIfComplete(user.id, course.id);
+  return outcome;
 }
 
 export async function listAttempts(lessonId: string, user: AuthUser) {

@@ -10,8 +10,14 @@ export const createCourseSchema = z.object({
   description: z.string().trim().min(1).max(5000),
   category: z.string().trim().min(1).max(50),
   level: z.enum(["BEGINNER", "INTERMEDIATE", "ADVANCED"]).default("BEGINNER"),
-  /** Cents; 0 = free. Capped at 10,000.00. */
-  priceCents: z.number().int().min(0).max(1_000_000).default(0),
+  /** Paise; 0 = free, otherwise at least 1.00 (Razorpay's minimum order). Capped at 10,000.00. */
+  priceCents: z
+    .number()
+    .int()
+    .min(0)
+    .max(1_000_000)
+    .refine((v) => v === 0 || v >= 100, "A paid course costs at least 1.00")
+    .default(0),
 });
 
 export const updateCourseSchema = createCourseSchema
