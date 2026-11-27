@@ -74,6 +74,14 @@ const envSchema = z.object({
   // Secret entered when creating the webhook in the Razorpay dashboard.
   RAZORPAY_WEBHOOK_SECRET: z.string().min(16, "RAZORPAY_WEBHOOK_SECRET must be at least 16 characters").optional(),
 
+  // LiveKit Cloud project for live classes. All three are needed to start or join a class; without
+  // them the live endpoints answer 503 and the rest of the API is unaffected.
+  LIVEKIT_URL: z.string().regex(/^wss?:\/\/.+/, "a ws:// or wss:// URL").optional(),
+  LIVEKIT_API_KEY: z.string().min(1).optional(),
+  LIVEKIT_API_SECRET: z.string().min(1).optional(),
+  // Join tokens only matter while connecting (and reconnecting), so they are short-lived.
+  LIVEKIT_TOKEN_TTL_SECONDS: z.coerce.number().int().min(30).max(3600).default(600),
+
   // Public address of the web app; printed on certificates as the verification link.
   APP_BASE_URL: z.url().optional(),
   // How long a certificate download link stays valid.

@@ -14,6 +14,8 @@ import type {
   CourseCard,
   CourseTree,
   InstructorCourseRow,
+  LiveJoin,
+  LiveSession,
   InstructorQuiz,
   LessonContent,
   LessonType,
@@ -99,6 +101,15 @@ export const learn = {
     api<AttemptResult>(`/api/lessons/${lessonId}/quiz/attempts`, { method: "POST", body: { answers } }),
 };
 
+// --- Live classes ---
+export const live = {
+  /** Upcoming and live sessions of one course. */
+  forCourse: (courseId: string) => api<{ data: LiveSession[] }>(`/api/learn/courses/${courseId}/live-sessions`).then((r) => r.data),
+  /** Upcoming and live sessions across the student's courses. */
+  mine: () => api<{ data: LiveSession[] }>("/api/learn/live-sessions").then((r) => r.data),
+  join: (sessionId: string) => api<LiveJoin>(`/api/live-sessions/${sessionId}/token`, { method: "POST" }),
+};
+
 // --- Instructor ---
 export const instructor = {
   courses: () => api<{ data: InstructorCourseRow[] }>("/api/instructor/courses").then((r) => r.data),
@@ -150,6 +161,12 @@ export const instructor = {
     onVerifying?.();
     return api<VideoAssetInfo>(ticket.upload.completeUrl, { method: "POST", signal });
   },
+  liveSessions: (courseId: string) => api<{ data: LiveSession[] }>(`/api/instructor/courses/${courseId}/live-sessions`).then((r) => r.data),
+  scheduleLive: (courseId: string, body: { title: string; scheduledAt: string }) =>
+    api<LiveSession>(`/api/instructor/courses/${courseId}/live-sessions`, { method: "POST", body }),
+  startLive: (sessionId: string) => api<LiveSession>(`/api/instructor/live-sessions/${sessionId}/start`, { method: "POST" }),
+  endLive: (sessionId: string) => api<LiveSession>(`/api/instructor/live-sessions/${sessionId}/end`, { method: "POST" }),
+  cancelLive: (sessionId: string) => api<void>(`/api/instructor/live-sessions/${sessionId}`, { method: "DELETE" }),
   /** Queues another round of transcoding for a video whose processing FAILED. */
   retryTranscode: (assetId: string) =>
     api<{ id: string; status: "UPLOADED"; queued: boolean }>(`/api/instructor/videos/${assetId}/retry`, { method: "POST" }),

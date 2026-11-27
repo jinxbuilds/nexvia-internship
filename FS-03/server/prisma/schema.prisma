@@ -75,6 +75,15 @@ enum PaymentStatus {
   PAID
 }
 
+/// SCHEDULED: announced to enrolled students, room not open.
+/// LIVE: the instructor started it; tokens are issued and the room is open.
+/// ENDED: the instructor ended it and the room was deleted. Final.
+enum LiveSessionStatus {
+  SCHEDULED
+  LIVE
+  ENDED
+}
+
 model User {
   id           String   @id @default(uuid()) @db.Uuid
   email        String   @unique
@@ -117,6 +126,7 @@ model Course {
   enrollments  Enrollment[]
   payments     Payment[]
   certificates Certificate[]
+  liveSessions LiveSession[]
 
   @@index([instructorId])
   @@index([status, category])
@@ -330,4 +340,22 @@ model Certificate {
   course Course @relation(fields: [courseId], references: [id], onDelete: Restrict)
 
   @@unique([userId, courseId])
+}
+
+/// A live class of a course, held in a LiveKit room named `roomName` (unique, derived from the id).
+/// Chat messages live only in the room and are not stored (see DEVELOPMENT_LOG.md).
+model LiveSession {
+  id          String            @id @default(uuid()) @db.Uuid
+  courseId    String            @db.Uuid
+  title       String
+  scheduledAt DateTime
+  status      LiveSessionStatus @default(SCHEDULED)
+  roomName    String            @unique
+  startedAt   DateTime?
+  endedAt     DateTime?
+  createdAt   DateTime          @default(now())
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([courseId, status, scheduledAt])
 }

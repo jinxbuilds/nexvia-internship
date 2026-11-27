@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
-import { catalog } from "../api/endpoints";
+import { catalog, live } from "../api/endpoints";
 import { Badge, Card, ErrorState, PageSpinner } from "../components/ui";
 import { LessonIcon } from "../components/LessonIcon";
 import { formatDuration, formatPrice, levelLabel, lessonTypeLabel } from "../lib/format";
+import { LIVE_REFRESH_MS, LiveSessionList } from "../live/LiveSessionList";
 import { EnrollButton } from "./EnrollButton";
 
 export function CoursePage() {
@@ -36,6 +37,8 @@ export function CoursePage() {
             <h2 className="mb-2 text-lg font-semibold">About this course</h2>
             <p className="whitespace-pre-line text-slate-700">{c.description}</p>
           </section>
+
+          {c.viewer?.enrolled && <CourseLiveClasses courseId={c.id} />}
 
           <section className="mt-8">
             <h2 className="mb-2 text-lg font-semibold">Curriculum</h2>
@@ -71,5 +74,17 @@ export function CoursePage() {
         </aside>
       </div>
     </div>
+  );
+}
+
+function CourseLiveClasses({ courseId }: { courseId: string }) {
+  const sessions = useQuery({ queryKey: ["live", "course", courseId], queryFn: () => live.forCourse(courseId), refetchInterval: LIVE_REFRESH_MS });
+  // Nothing to announce (or not loaded yet): stay out of the way.
+  if (!sessions.data || sessions.data.length === 0) return null;
+  return (
+    <section className="mt-8">
+      <h2 className="mb-2 text-lg font-semibold">Live classes</h2>
+      <LiveSessionList sessions={sessions.data} />
+    </section>
   );
 }

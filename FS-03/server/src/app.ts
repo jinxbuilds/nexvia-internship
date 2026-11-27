@@ -12,6 +12,7 @@ import { instructorRouter } from "./modules/instructor/instructor.routes.js";
 import { certificatesRouter } from "./modules/certificates/certificates.routes.js";
 import { learnRouter, lessonsRouter } from "./modules/learning/learning.routes.js";
 import { paymentsWebhookRouter } from "./modules/payments/payments.routes.js";
+import { liveRouter } from "./modules/live/live.routes.js";
 import { reviewRouter } from "./modules/review/review.routes.js";
 
 export interface AppOptions {
@@ -46,6 +47,7 @@ export function createApp(options: AppOptions = {}) {
   app.use("/api/learn", learnRouter);
   app.use("/api/lessons", lessonsRouter);
   app.use("/api/certificates", certificatesRouter);
+  app.use("/api/live-sessions", liveRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

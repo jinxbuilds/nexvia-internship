@@ -2,6 +2,7 @@ import { Router } from "express";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
 import * as videos from "../videos/videos.controller.js";
 import * as revenue from "../revenue/revenue.controller.js";
+import { addInstructorLiveRoutes } from "../live/live.routes.js";
 import * as c from "./instructor.controller.js";
 
 /** Mounted at /api/instructor. Every route acts on the caller's own courses only. */
@@ -33,3 +34,5 @@ instructorRouter.post("/lessons/:lessonId/video", videos.createUpload);
 instructorRouter.put("/videos/:assetId/content", videos.uploadContent);
 instructorRouter.post("/videos/:assetId/complete", videos.completeUpload);
 instructorRouter.post("/videos/:assetId/retry", videos.retry);
+
+addInstructorLiveRoutes(instructorRouter);

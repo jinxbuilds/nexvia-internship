@@ -15,6 +15,7 @@ import { VerifyPage } from "./learn/VerifyPage";
 import { RevenuePage } from "./revenue/RevenuePage";
 import { LoginPage } from "./pages/auth/LoginPage";
 import { RegisterPage } from "./pages/auth/RegisterPage";
+import { LiveRoomPage } from "./live/LiveRoomPage";
 import { PlayerPage } from "./player/PlayerPage";
 
 export const routes: RouteObject[] = [
@@ -47,6 +48,11 @@ export const routes: RouteObject[] = [
           { path: "learn/:courseId", element: <PlayerPage /> },
           { path: "learn/:courseId/:lessonId", element: <PlayerPage /> },
         ],
+      },
+      {
+        // The server decides who may join: the course's instructor and its enrolled students.
+        element: <RequireRole roles={["STUDENT", "INSTRUCTOR"]} />,
+        children: [{ path: "live/:sessionId", element: <LiveRoomPage /> }],
       },
       {
         element: <RequireRole roles={["INSTRUCTOR"]} />,
