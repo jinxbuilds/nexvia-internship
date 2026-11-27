@@ -67,9 +67,18 @@ export interface CourseProgress {
   percent: number;
 }
 
+export interface CertificateInfo {
+  id: string;
+  code: string;
+  issuedAt: string;
+  /** False while the PDF is still being generated. */
+  ready: boolean;
+}
+
 export interface MyEnrollment {
   id: string;
   createdAt: string;
+  certificate: CertificateInfo | null;
   course: Pick<CourseCard, "id" | "slug" | "title" | "subtitle" | "category" | "level" | "instructor">;
   progress: CourseProgress;
   resumeLessonId: string | null;
@@ -250,4 +259,81 @@ export interface ReviewCourse extends Omit<CourseTree, "sections"> {
 
 export interface CourseBlocker {
   message: string;
+}
+
+// --- Payments ---
+
+/** What Razorpay Checkout needs to open for one course purchase. */
+export interface CheckoutStart {
+  keyId: string;
+  orderId: string;
+  /** Paise. */
+  amount: number;
+  currency: string;
+  name: string;
+  description: string;
+  prefill: { name: string; email: string };
+}
+
+export interface RazorpayPaymentResult {
+  orderId: string;
+  paymentId: string;
+  signature: string;
+}
+
+// --- Revenue ---
+
+export interface RevenueMonth {
+  /** YYYY-MM */
+  month: string;
+  sales: number;
+  grossCents: number;
+  platformFeeCents: number;
+  instructorShareCents: number;
+}
+
+export interface RevenueCourse {
+  courseId: string;
+  title: string;
+  sales: number;
+  grossCents: number;
+  platformFeeCents: number;
+  instructorShareCents: number;
+  enrollments: number;
+  completed: number;
+  /** Percent of enrolled students who finished every lesson. */
+  completionRate: number;
+}
+
+export interface RevenueReport {
+  currency: string;
+  scope: "instructor" | "platform";
+  totals: {
+    sales: number;
+    grossCents: number;
+    platformFeeCents: number;
+    instructorShareCents: number;
+    enrollments: number;
+    completed: number;
+    completionRate: number;
+  };
+  byMonth: RevenueMonth[];
+  byCourse: RevenueCourse[];
+}
+
+// --- Certificates ---
+
+export interface CertificateDownload {
+  url: string;
+  expiresAt: string | null;
+  fileName: string;
+}
+
+export interface CertificateVerification {
+  valid: true;
+  code: string;
+  studentName: string;
+  courseTitle: string;
+  instructorName: string;
+  issuedAt: string;
 }

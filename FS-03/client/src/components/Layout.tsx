@@ -13,10 +13,12 @@ const navByRole: Record<Role | "GUEST", { to: string; label: string }[]> = {
   INSTRUCTOR: [
     { to: "/", label: "Courses" },
     { to: "/teach", label: "Teach" },
+    { to: "/teach/revenue", label: "Revenue" },
   ],
   ADMIN: [
     { to: "/", label: "Courses" },
     { to: "/admin/review", label: "Review queue" },
+    { to: "/admin/revenue", label: "Revenue" },
   ],
 };
 

@@ -1,12 +1,14 @@
 import { Router } from "express";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
 import * as videos from "../videos/videos.controller.js";
+import * as revenue from "../revenue/revenue.controller.js";
 import * as c from "./instructor.controller.js";
 
 /** Mounted at /api/instructor. Every route acts on the caller's own courses only. */
 export const instructorRouter = Router();
 instructorRouter.use(requireAuth, requireRole("INSTRUCTOR"));
 
+instructorRouter.get("/revenue", revenue.instructorRevenue);
 instructorRouter.get("/courses", c.listCourses);
 instructorRouter.post("/courses", c.createCourse);
 instructorRouter.get("/courses/:courseId", c.getCourse);

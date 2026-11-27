@@ -63,19 +63,6 @@ describe("enroll button", () => {
     expect(screen.queryByRole("button", { name: /enroll/i })).not.toBeInTheDocument();
   });
 
-  it("does not let a student buy a paid course and never calls enroll", async () => {
-    const calls = setup(makeUser("STUDENT"), courseDetail({ priceCents: 4900, viewer: { enrolled: false, isInstructor: false } }));
-    const user = userEvent.setup();
-    renderApp(`/courses/${SLUG}`);
-
-    const button = await screen.findByRole("button", { name: "Enroll" });
-    expect(button).toBeDisabled();
-    expect(screen.getByText("Paid enrollment is available in a later release.")).toBeInTheDocument();
-    expect(screen.getAllByText("$49.00").length).toBeGreaterThan(0);
-    await user.click(button);
-    expect(calls.enroll).toBe(0);
-  });
-
   it("shows the course's own instructor an edit link instead", async () => {
     setup(makeUser("INSTRUCTOR"), courseDetail({ viewer: { enrolled: false, isInstructor: true } }));
     renderApp(`/courses/${SLUG}`);

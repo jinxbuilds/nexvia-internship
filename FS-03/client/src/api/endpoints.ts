@@ -1,6 +1,12 @@
 import { api, uploadFile } from "./client";
 import type {
   AttemptResult,
+  CertificateDownload,
+  CertificateInfo,
+  CertificateVerification,
+  CheckoutStart,
+  RazorpayPaymentResult,
+  RevenueReport,
   Category,
   CompleteResult,
   CourseDetail,
@@ -59,6 +65,24 @@ export const catalog = {
   categories: () => api<{ data: Category[] }>("/api/courses/categories").then((r) => r.data),
   detail: (slug: string) => api<CourseDetail>(`/api/courses/${enc(slug)}`),
   enroll: (courseId: string) => api<{ id: string }>(`/api/courses/${courseId}/enroll`, { method: "POST" }),
+  /** Creates the Razorpay order for a paid course. */
+  checkout: (courseId: string) => api<CheckoutStart>(`/api/courses/${courseId}/checkout`, { method: "POST" }),
+  /** Sends the signed Checkout result; the server verifies it and enrolls the student. */
+  confirmCheckout: (courseId: string, body: RazorpayPaymentResult) =>
+    api<{ enrolled: true; courseId: string }>(`/api/courses/${courseId}/checkout/confirm`, { method: "POST", body }),
+};
+
+// --- Certificates ---
+export const certificates = {
+  mine: (courseId: string) => api<{ certificate: CertificateInfo | null }>(`/api/learn/courses/${courseId}/certificate`).then((r) => r.certificate),
+  download: (certificateId: string) => api<CertificateDownload>(`/api/certificates/${certificateId}/download`),
+  verify: (code: string) => api<CertificateVerification>(`/api/certificates/verify/${enc(code)}`),
+};
+
+// --- Revenue ---
+export const revenue = {
+  instructor: () => api<RevenueReport>("/api/instructor/revenue"),
+  platform: () => api<RevenueReport>("/api/admin/revenue"),
 };
 
 // --- Learning ---

@@ -80,6 +80,29 @@ export class S3Storage implements StorageService {
     return Buffer.from(await res.Body.transformToByteArray());
   }
 
+  async putObject(key: string, body: Buffer, contentType: string): Promise<void> {
+    await this.client.send(
+      new PutObjectCommand({ Bucket: this.config.bucket, Key: key, Body: body, ContentLength: body.length, ContentType: contentType }),
+    );
+  }
+
+  async getObject(key: string): Promise<Buffer> {
+    const res = await this.client.send(new GetObjectCommand({ Bucket: this.config.bucket, Key: key }));
+    if (!res.Body) throw new Error(`S3 returned no body for ${key}`);
+    return Buffer.from(await res.Body.transformToByteArray());
+  }
+
+  async downloadUrl(key: string, options: { fileName: string; ttlSeconds: number }): Promise<SignedUrl> {
+    const command = new GetObjectCommand({
+      Bucket: this.config.bucket,
+      Key: key,
+      ResponseContentDisposition: `attachment; filename="${options.fileName.replace(/[^w.-]+/g, "_")}"`,
+      ResponseContentType: "application/pdf",
+    });
+    const expiresAt = new Date(this.now() + options.ttlSeconds * 1000);
+    return { url: await presignS3(this.client, command, { expiresIn: options.ttlSeconds }), expiresAt };
+  }
+
   async delete(key: string): Promise<void> {
     await this.client.send(new DeleteObjectCommand({ Bucket: this.config.bucket, Key: key }));
   }

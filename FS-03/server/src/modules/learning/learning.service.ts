@@ -1,6 +1,7 @@
 import { assertLearner, loadLessonForViewer, resolveCourseViewer } from "../../lib/course-access.js";
 import { conflict, notFound } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
+import { issueIfComplete } from "../certificates/certificates.service.js";
 import { courseProgress, markLessonComplete } from "../../lib/progress.js";
 import { PLAYABLE_STATUSES } from "../videos/videos.service.js";
 import { storage } from "../../storage/index.js";
@@ -18,12 +19,20 @@ export async function myEnrollments(userId: string) {
       course: { select: { id: true, slug: true, title: true, subtitle: true, category: true, level: true, instructor: { select: { id: true, name: true } } } },
     },
   });
+  const certificates = await prisma.certificate.findMany({
+    where: { userId },
+    select: { id: true, courseId: true, code: true, issuedAt: true, storageKey: true },
+  });
   return Promise.all(
-    enrollments.map(async (e) => ({
-      ...e,
-      progress: await courseProgress(userId, e.course.id),
-      resumeLessonId: await resumeLesson(userId, e.course.id),
-    })),
+    enrollments.map(async (e) => {
+      const c = certificates.find((x) => x.courseId === e.course.id);
+      return {
+        ...e,
+        progress: await courseProgress(userId, e.course.id),
+        resumeLessonId: await resumeLesson(userId, e.course.id),
+        certificate: c ? { id: c.id, code: c.code, issuedAt: c.issuedAt, ready: Boolean(c.storageKey) } : null,
+      };
+    }),
   );
 }
 
@@ -177,6 +186,8 @@ export async function completeLesson(lessonId: string, user: AuthUser) {
     throw conflict("A quiz lesson is completed by passing its quiz", "QUIZ_COMPLETION_REQUIRED");
   }
   const progress = await markLessonComplete(user.id, lessonId);
+  // Reaching 100 % issues the certificate (queued; never fails this request).
+  await issueIfComplete(user.id, course.id);
   return {
     lessonId,
     completedAt: progress.completedAt,

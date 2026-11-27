@@ -52,6 +52,15 @@ export interface StorageService {
   hlsPlaybackUrl(asset: StoredAsset, masterKey: string): SignedUrl | null;
   /** Copies the object to a local file (used by the transcoding worker). */
   downloadToFile(key: string, filePath: string): Promise<void>;
+  /** Stores an in-memory object under `key` (certificates). */
+  putObject(key: string, body: Buffer, contentType: string): Promise<void>;
+  /** The whole object (small files only); throws if it does not exist. */
+  getObject(key: string): Promise<Buffer>;
+  /**
+   * A short-lived URL that downloads the object as `fileName`, or null when the driver has no
+   * direct URLs (the API then streams the file itself).
+   */
+  downloadUrl(key: string, options: { fileName: string; ttlSeconds: number }): Promise<SignedUrl | null>;
   /** Stores a local file under `key` (used by the transcoding worker). */
   uploadFile(key: string, filePath: string, options: { contentType: string; cacheControl?: string }): Promise<void>;
 }

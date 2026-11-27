@@ -47,7 +47,8 @@ client.send = (async (command: unknown) => {
   if (command instanceof PutObjectCommand) {
     const input = command.input;
     const chunks: Buffer[] = [];
-    for await (const chunk of input.Body as Readable) chunks.push(Buffer.from(chunk));
+    if (Buffer.isBuffer(input.Body)) chunks.push(input.Body);
+    else for await (const chunk of input.Body as Readable) chunks.push(Buffer.from(chunk));
     objects.set(input.Key!, { body: Buffer.concat(chunks), contentType: input.ContentType!, cacheControl: input.CacheControl });
     return {};
   }

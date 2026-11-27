@@ -268,7 +268,7 @@ async function main() {
   console.log("Seeded demo data. Log in with any of these accounts (password = SEED_USER_PASSWORD):");
   for (const user of [admin, ...instructors, ...students]) console.log(`  ${user.role.padEnd(10)} ${user.email}`);
   console.log("Courses:");
-  for (const c of created) console.log(`  ${c.plan.outcome.padEnd(14)} ${c.plan.priceCents ? `$${(c.plan.priceCents / 100).toFixed(2)}` : "free"}\t${c.plan.title}`);
+  for (const c of created) console.log(`  ${c.plan.outcome.padEnd(14)} ${c.plan.priceCents ? `₹${(c.plan.priceCents / 100).toFixed(2)}` : "free"}\t${c.plan.title}`);
   console.log(video ? `Video lessons use ${video.filePath} (queued for transcoding; run \`npm run worker\`)` : "SEED_VIDEO_PATH not set: published courses have no video lessons.");
   console.log(`Enrollments: ${await prisma.enrollment.count({ where: { user: { email: { endsWith: `@${DEMO_DOMAIN}` } } } })}`);
   await sweepOrphanedUploads();

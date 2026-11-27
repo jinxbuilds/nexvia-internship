@@ -1,8 +1,14 @@
 import type { CourseLevel, LessonType } from "../api/types";
 
-export function formatPrice(cents: number, currency = "usd"): string {
-  if (cents === 0) return "Free";
-  return new Intl.NumberFormat("en-US", { style: "currency", currency: currency.toUpperCase() }).format(cents / 100);
+/** An amount in the currency's smallest unit (paise, cents), always shown as money. */
+export function formatMoney(minorUnits: number, currency = "inr"): string {
+  const code = currency.toUpperCase();
+  return new Intl.NumberFormat(code === "INR" ? "en-IN" : "en-US", { style: "currency", currency: code }).format(minorUnits / 100);
+}
+
+/** A course price: "Free" for 0. */
+export function formatPrice(cents: number, currency = "inr"): string {
+  return cents === 0 ? "Free" : formatMoney(cents, currency);
 }
 
 export function formatDuration(seconds: number | null | undefined): string {

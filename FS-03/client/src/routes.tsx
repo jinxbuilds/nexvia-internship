@@ -11,6 +11,8 @@ import { CourseBuilderPage } from "./instructor/CourseBuilderPage";
 import { InstructorCoursesPage } from "./instructor/InstructorCoursesPage";
 import { NewCoursePage } from "./instructor/NewCoursePage";
 import { DashboardPage } from "./learn/DashboardPage";
+import { VerifyPage } from "./learn/VerifyPage";
+import { RevenuePage } from "./revenue/RevenuePage";
 import { LoginPage } from "./pages/auth/LoginPage";
 import { RegisterPage } from "./pages/auth/RegisterPage";
 import { PlayerPage } from "./player/PlayerPage";
@@ -25,6 +27,8 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, element: <CatalogPage /> },
       { path: "courses/:slug", element: <CoursePage /> },
+      { path: "verify", element: <VerifyPage /> },
+      { path: "verify/:code", element: <VerifyPage /> },
       {
         element: <GuestOnly />,
         children: [
@@ -48,6 +52,7 @@ export const routes: RouteObject[] = [
         element: <RequireRole roles={["INSTRUCTOR"]} />,
         children: [
           { path: "teach", element: <InstructorCoursesPage /> },
+          { path: "teach/revenue", element: <RevenuePage scope="instructor" /> },
           { path: "teach/new", element: <NewCoursePage /> },
           { path: "teach/courses/:courseId", element: <CourseBuilderPage /> },
         ],
@@ -55,6 +60,7 @@ export const routes: RouteObject[] = [
       {
         element: <RequireRole roles={["ADMIN"]} />,
         children: [
+          { path: "admin/revenue", element: <RevenuePage scope="platform" /> },
           { path: "admin/review", element: <ReviewQueuePage /> },
           { path: "admin/review/:courseId", element: <ReviewCoursePage /> },
         ],

@@ -110,7 +110,7 @@ export async function detail(slug: string, user: AuthUser | undefined) {
   };
 }
 
-/** Free enrollment. Paid courses need Stripe Checkout, which arrives in P1. */
+/** Free enrollment. Paid courses are bought through Razorpay Checkout (see the payments module). */
 export async function enroll(courseId: string, userId: string) {
   const course = await prisma.course.findFirst({ where: { id: courseId, status: "PUBLISHED" } });
   if (!course) throw notFound("Course");
@@ -119,7 +119,7 @@ export async function enroll(courseId: string, userId: string) {
   if (existing) return { enrollment: existing, created: false };
 
   if (course.priceCents > 0) {
-    throw paymentRequired("This is a paid course. Paid enrollment is not available yet (planned with Stripe in P1).");
+    throw paymentRequired("This is a paid course. Buy it through checkout (POST /api/courses/:courseId/checkout).");
   }
   const enrollment = await prisma.enrollment.create({ data: { userId, courseId, source: "FREE" } });
   return { enrollment, created: true };
