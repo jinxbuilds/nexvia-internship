@@ -1,5 +1,4 @@
 import type { Prisma } from "../generated/prisma/client.js";
-import type { TenantContext } from "../types/express.js";
 import type { TenantTx } from "./tenant-prisma.js";
 
 export type AuditEntity =
@@ -12,7 +11,14 @@ export type AuditEntity =
   | "workflow"
   | "comment"
   | "attachment"
-  | "webhook";
+  | "webhook"
+  | "billing";
+
+/** Who a change is recorded for: a member, or the system (userId null, e.g. a Stripe webhook). */
+export interface ActorContext {
+  workspaceId: string;
+  userId: string | null;
+}
 
 export interface AuditEntry {
   entityType: AuditEntity;
@@ -29,7 +35,7 @@ function toJson(value: unknown): Prisma.InputJsonValue | undefined {
 }
 
 /** Writes an audit row. Always call it inside the same transaction as the change. */
-export async function writeAudit(tx: TenantTx, ctx: TenantContext, entry: AuditEntry): Promise<void> {
+export async function writeAudit(tx: TenantTx, ctx: ActorContext, entry: AuditEntry): Promise<void> {
   await tx.auditLog.create({
     data: {
       workspaceId: ctx.workspaceId,

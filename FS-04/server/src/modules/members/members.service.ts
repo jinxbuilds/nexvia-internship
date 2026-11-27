@@ -1,5 +1,6 @@
 import { can } from "../../auth/permissions.js";
 import type { Role } from "../../generated/prisma/client.js";
+import { assertWithinLimit } from "../../billing/limits.js";
 import { writeAudit } from "../../lib/audit.js";
 import { conflict, forbidden, notFound } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
@@ -38,6 +39,7 @@ export async function add(ctx: TenantContext, input: AddMemberInput) {
   return ctx.db.$transaction(async (tx) => {
     const existing = await tx.membership.findFirst({ where: { userId: user.id }, select: { id: true } });
     if (existing) throw conflict("This user is already a member", "ALREADY_MEMBER");
+    await assertWithinLimit(tx, ctx, "members");
 
     const member = await tx.membership.create({
       data: { workspaceId: ctx.workspaceId, userId: user.id, role: input.role },

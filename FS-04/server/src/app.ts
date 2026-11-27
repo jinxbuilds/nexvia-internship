@@ -12,6 +12,7 @@ import { loadWorkspace } from "./middleware/workspace-context.js";
 import { authRouter, type AuthRateLimit } from "./modules/auth/auth.routes.js";
 import { attachmentRoutes } from "./modules/attachments/attachments.routes.js";
 import { auditRoutes } from "./modules/audit/audit.routes.js";
+import { billingRoutes, billingWebhookRouter } from "./modules/billing/billing.routes.js";
 import { boardRoutes } from "./modules/boards/boards.routes.js";
 import { commentRoutes } from "./modules/comments/comments.routes.js";
 import { issueRoutes } from "./modules/issues/issues.routes.js";
@@ -39,6 +40,7 @@ export const WORKSPACE_ROUTES: readonly WorkspaceRoute[] = [
   ...notificationRoutes,
   ...webhookRoutes,
   ...reportRoutes,
+  ...billingRoutes,
 ];
 
 export interface AppOptions {
@@ -54,6 +56,8 @@ export function createApp(options: AppOptions = {}) {
   app.set("trust proxy", options.trustProxyHops ?? env.TRUST_PROXY_HOPS);
 
   app.use(helmet());
+  // Before express.json(): the Stripe signature is computed over the raw body.
+  app.use("/api/billing/webhook", billingWebhookRouter);
   app.use(express.json({ limit: "100kb" }));
   app.use(cookieParser());
   app.use(pinoHttp({ logger }));

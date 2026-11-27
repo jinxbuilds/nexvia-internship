@@ -73,6 +73,23 @@ enum WebhookDeliveryStatus {
   FAILED
 }
 
+enum Plan {
+  FREE
+  PRO
+}
+
+// Provider-neutral subscription status (Stripe names; Razorpay statuses are mapped onto them).
+enum SubscriptionStatus {
+  incomplete
+  incomplete_expired
+  trialing
+  active
+  past_due
+  canceled
+  unpaid
+  paused
+}
+
 enum AttachmentStatus {
   PENDING
   READY
@@ -117,6 +134,7 @@ model Workspace {
   webhookDeliveries   WebhookDelivery[]
   sprintReports       SprintReport[]
   weeklySummaries     WorkspaceSummary[]
+  subscription        Subscription?
 }
 
 model Membership {
@@ -341,7 +359,8 @@ model Attachment {
 model AuditLog {
   id          String   @id @default(uuid(7)) @db.Uuid
   workspaceId String   @db.Uuid
-  actorId     String   @db.Uuid
+  // Null for changes made by the system (e.g. Stripe billing webhooks).
+  actorId     String?  @db.Uuid
   entityType  String
   entityId    String   @db.Uuid
   action      String
@@ -350,7 +369,7 @@ model AuditLog {
   createdAt   DateTime @default(now())
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  actor     User      @relation(fields: [actorId], references: [id], onDelete: NoAction)
+  actor     User?     @relation(fields: [actorId], references: [id], onDelete: NoAction)
 
   @@unique([workspaceId, id])
   @@index([workspaceId, createdAt])
@@ -503,4 +522,45 @@ model WorkspaceSummary {
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, periodStart])
+}
+
+enum BillingProvider {
+  STRIPE
+  RAZORPAY
+}
+
+// Billing state of a workspace (payment provider in test mode). No row means the Free plan.
+// The effective plan is derived from plan + status (see src/billing/plans.ts).
+model Subscription {
+  id                     String             @id @default(uuid(7)) @db.Uuid
+  workspaceId            String             @unique @db.Uuid
+  provider               BillingProvider
+  plan                   Plan               @default(FREE)
+  status                 SubscriptionStatus @default(incomplete)
+  // Stripe customer id; Razorpay subscriptions need no customer.
+  providerCustomerId     String?
+  providerSubscriptionId String?
+  currentPeriodEnd       DateTime?
+  cancelAtPeriodEnd      Boolean            @default(false)
+  // Time of the last provider event applied; older events arriving late are ignored.
+  lastEventAt            DateTime?
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, id])
+  @@unique([provider, providerCustomerId])
+  @@unique([provider, providerSubscriptionId])
+}
+
+// Provider webhook events already applied. Written in the same transaction as the change,
+// so a redelivered event is recognised and skipped.
+model ProcessedBillingEvent {
+  provider    BillingProvider
+  eventId     String
+  type        String
+  processedAt DateTime        @default(now())
+
+  @@id([provider, eventId])
 }

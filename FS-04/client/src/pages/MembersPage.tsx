@@ -4,11 +4,11 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useNavigate } from "react-router";
 import { z } from "zod";
-import { errorMessage } from "../api/client";
 import { keys, workspaceApi } from "../api/endpoints";
 import type { Member, Role } from "../api/types";
 import { useAuth } from "../auth/AuthProvider";
-import { Banner, Button, ErrorState, Field, formatDate, inputClass, PageHeader, Spinner } from "../components/ui";
+import { ApiErrorBanner } from "../components/ApiErrorBanner";
+import { Button, ErrorState, Field, formatDate, inputClass, PageHeader, Spinner } from "../components/ui";
 import { useWorkspace } from "../workspace/WorkspaceContext";
 
 const ROLES: Role[] = ["OWNER", "ADMIN", "MEMBER", "VIEWER"];
@@ -24,7 +24,7 @@ export function MembersPage() {
   const { user, refresh } = useAuth();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const members = useQuery({ queryKey: keys.members(slug), queryFn: () => workspaceApi.members(slug) });
   const {
     register,
@@ -39,7 +39,7 @@ export function MembersPage() {
   const assignableRoles = isOwner ? ROLES : ROLES.filter((r) => r !== "OWNER");
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: keys.members(slug) });
-  const onError = (e: unknown) => setError(errorMessage(e));
+  const onError = (e: unknown) => setError(e);
 
   const add = useMutation({
     mutationFn: (v: AddValues) => workspaceApi.addMember(slug, v),
@@ -77,9 +77,9 @@ export function MembersPage() {
   return (
     <div className="max-w-4xl">
       <PageHeader title="Members" />
-      {error && (
+      {error != null && (
         <div className="mb-3">
-          <Banner onDismiss={() => setError(null)}>{error}</Banner>
+          <ApiErrorBanner error={error} onDismiss={() => setError(null)} />
         </div>
       )}
 

@@ -113,6 +113,7 @@ export function WorkspaceLayout() {
       {ctx.can("report:read") && <SidebarLink to={`${base}/reports`}>Reports</SidebarLink>}
       {ctx.can("audit:read") && <SidebarLink to={`${base}/audit`}>Audit log</SidebarLink>}
       {ctx.can("webhook:manage") && <SidebarLink to={`${base}/settings/webhooks`}>Webhooks</SidebarLink>}
+      {ctx.can("billing:read") && <SidebarLink to={`${base}/settings/billing`}>Billing</SidebarLink>}
     </nav>
   );
 

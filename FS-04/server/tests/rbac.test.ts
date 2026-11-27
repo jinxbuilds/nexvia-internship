@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { can, PERMISSIONS } from "../src/auth/permissions.js";
 import type { Role } from "../src/generated/prisma/client.js";
-import { addMember, createIssue, registerUser, setupWorkspace, type TestUser } from "./helpers.js";
+import { addMember, createIssue, grantPro, registerUser, setupWorkspace, type TestUser } from "./helpers.js";
 
 describe("permission map", () => {
   it("grants every permission to OWNER and only reads to VIEWER", () => {
@@ -55,6 +55,8 @@ describe("permissions in the workspace response", () => {
 describe("RBAC over HTTP", () => {
   async function setup() {
     const ctx = await setupWorkspace("Rbac", "RB");
+    // Owner and admin each create a project here; the Free plan's 2-project limit is not under test.
+    await grantPro(ctx.workspace.id);
     const users = {} as Record<Role, TestUser>;
     users.OWNER = ctx.owner;
     for (const role of ["ADMIN", "MEMBER", "VIEWER"] as const) {

@@ -3,6 +3,8 @@
 export type Role = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
 
 export type Permission =
+  | "billing:read"
+  | "billing:manage"
   | "workspace:read"
   | "workspace:update"
   | "workspace:delete"
@@ -168,7 +170,8 @@ export interface AuditEntry {
   before: unknown;
   after: unknown;
   createdAt: string;
-  actor: { id: string; name: string };
+  /** null for changes made by the system, e.g. Stripe billing webhooks. */
+  actor: { id: string; name: string } | null;
 }
 
 export interface IssueComment {
@@ -230,7 +233,10 @@ export type WebhookEvent =
   | "issue.moved"
   | "comment.created"
   | "sprint.started"
-  | "sprint.completed";
+  | "sprint.completed"
+  | "billing.subscription_updated"
+  | "billing.payment_failed"
+  | "billing.payment_succeeded";
 
 export interface Webhook {
   id: string;
@@ -301,4 +307,75 @@ export interface WeeklySummary {
   commentsAdded: number;
   sprintsCompleted: number;
   activeMembers: number;
+}
+
+// --- billing ---
+export type Plan = "FREE" | "PRO";
+export type SubscriptionStatus =
+  | "incomplete"
+  | "incomplete_expired"
+  | "trialing"
+  | "active"
+  | "past_due"
+  | "canceled"
+  | "unpaid"
+  | "paused";
+
+export interface Usage {
+  current: number;
+  /** null = unlimited */
+  limit: number | null;
+  overLimit: boolean;
+  atLimit: boolean;
+}
+
+export interface PlanInfo {
+  name: string;
+  /** In the currency's main unit (rupees, dollars). */
+  price: { amount: number; currency: "INR" | "USD" };
+  limits: { maxProjects: number | null; maxMembers: number | null };
+}
+
+export type BillingProvider = "razorpay" | "stripe";
+
+export interface BillingOverview {
+  provider: BillingProvider;
+  plan: Plan;
+  status: SubscriptionStatus | null;
+  currentPeriodEnd: string | null;
+  cancelAtPeriodEnd: boolean;
+  billingConfigured: boolean;
+  /** Stripe only: the hosted Customer Portal. */
+  canOpenPortal: boolean;
+  canCancel: boolean;
+  usage: { projects: Usage; members: Usage };
+  plans: Record<Plan, PlanInfo>;
+}
+
+/** What POST /billing/checkout returns: a hosted page (Stripe) or what Razorpay Checkout needs. */
+export type CheckoutStart =
+  | { kind: "redirect"; url: string }
+  | {
+      kind: "razorpay";
+      keyId: string;
+      subscriptionId: string;
+      name: string;
+      description: string;
+      prefill: { name: string; email: string };
+    };
+
+/** What Razorpay Checkout returns after a successful payment, as the API expects it. */
+export interface RazorpayPaymentResult {
+  paymentId: string;
+  subscriptionId: string;
+  signature: string;
+}
+
+/** `details` of a 402 PLAN_LIMIT_REACHED error. */
+export interface PlanLimitDetails {
+  resource: "projects" | "members";
+  limit: number;
+  current: number;
+  plan: Plan;
+  upgradePath: string;
 }

@@ -33,6 +33,16 @@ export default defineConfig({
       WEBHOOK_TIMEOUT_MS: "1000",
       // The webhook tests deliver to a receiver on 127.0.0.1; other private ranges stay blocked.
       WEBHOOK_ALLOW_LOOPBACK_TARGETS: "true",
+      // Billing: provider APIs are replaced by tests/fake-razorpay.ts and tests/fake-stripe.ts. These
+      // values only satisfy the test-mode checks and sign the payloads the tests build. Not real
+      // credentials; they also override any real keys in FS-04/.env.
+      BILLING_PROVIDER: "razorpay",
+      RAZORPAY_KEY_ID: "rzp_test_FS04UnitTests",
+      RAZORPAY_KEY_SECRET: "fs04_unit_tests_not_a_real_key_secret",
+      RAZORPAY_WEBHOOK_SECRET: "fs04_unit_tests_not_a_real_webhook_secret",
+      STRIPE_SECRET_KEY: "sk_test_fs04_unit_tests_not_a_real_key",
+      STRIPE_WEBHOOK_SECRET: "whsec_fs04_unit_tests_not_a_real_secret",
+      APP_BASE_URL: "http://localhost:5173",
     },
     testTimeout: 30_000,
     hookTimeout: 60_000,

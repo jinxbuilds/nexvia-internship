@@ -6,7 +6,7 @@ import { z } from "zod";
 // process environment (CI, containers, the test runner) take precedence.
 config({ path: path.resolve(import.meta.dirname, "../../../.env"), quiet: true });
 
-const envSchema = z.object({
+export const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(4000),
   DATABASE_URL: z.url(),
@@ -46,9 +46,39 @@ const envSchema = z.object({
   // Lets webhooks reach loopback addresses (127.0.0.0/8, ::1) only, for the test suite's
   // local receiver. Every other private range stays blocked. Refused in production.
   WEBHOOK_ALLOW_LOOPBACK_TARGETS: z.stringbool().default(false),
+
+  // Billing runs in the providers' TEST MODE only: live keys are refused.
+  // Razorpay is the demo provider; the Stripe implementation stays selectable.
+  BILLING_PROVIDER: z.enum(["razorpay", "stripe"]).default("razorpay"),
+  RAZORPAY_KEY_ID: z
+    .string()
+    .refine((v) => v.startsWith("rzp_test_"), "RAZORPAY_KEY_ID must be a test-mode key id (rzp_test_...)")
+    .optional(),
+  RAZORPAY_KEY_SECRET: z.string().min(8).optional(),
+  // Set when creating the webhook in the Razorpay dashboard (any random string; ours is 32 bytes).
+  RAZORPAY_WEBHOOK_SECRET: z.string().min(16, "RAZORPAY_WEBHOOK_SECRET must be at least 16 characters").optional(),
+  STRIPE_SECRET_KEY: z
+    .string()
+    .refine((v) => v.startsWith("sk_test_"), "STRIPE_SECRET_KEY must be a test-mode key (sk_test_...)")
+    .optional(),
+  STRIPE_WEBHOOK_SECRET: z
+    .string()
+    .refine((v) => v.startsWith("whsec_"), "STRIPE_WEBHOOK_SECRET must be a webhook signing secret (whsec_...)")
+    .optional(),
+  // Origin of the web client, used for Stripe's Checkout and Customer Portal return URLs.
+  APP_BASE_URL: z.url().optional(),
 }).superRefine((value, ctx) => {
   if (value.NODE_ENV === "production" && value.WEBHOOK_ALLOW_LOOPBACK_TARGETS) {
     ctx.addIssue({ code: "custom", path: ["WEBHOOK_ALLOW_LOOPBACK_TARGETS"], message: "must not be enabled in production" });
+  }
+  if (value.NODE_ENV === "production") {
+    const required =
+      value.BILLING_PROVIDER === "stripe"
+        ? (["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "APP_BASE_URL"] as const)
+        : (["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET"] as const);
+    for (const key of required) {
+      if (!value[key]) ctx.addIssue({ code: "custom", path: [key], message: `${key} is required in production with BILLING_PROVIDER=${value.BILLING_PROVIDER}` });
+    }
   }
   if (value.STORAGE_DRIVER !== "s3") return;
   for (const key of ["S3_BUCKET", "S3_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"] as const) {

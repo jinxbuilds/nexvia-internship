@@ -25,6 +25,9 @@ const EVENT_JOBS: Partial<Record<EventType, readonly JobSpec[]>> = {
   "comment.created": [NOTIFY, WEBHOOKS],
   "sprint.started": [NOTIFY, WEBHOOKS],
   "sprint.completed": [NOTIFY, WEBHOOKS, SPRINT_REPORT],
+  "billing.subscription_updated": [WEBHOOKS],
+  "billing.payment_failed": [WEBHOOKS],
+  "billing.payment_succeeded": [WEBHOOKS],
 };
 
 /**
