@@ -148,6 +148,16 @@ interface RazorpayWebhookBody {
   };
 }
 
+/**
+ * The workspaceId a subscription carries in its notes, trusted only on subscriptions this app
+ * created (notes.app = "fs04"). The Razorpay account is shared with FS-03, whose objects reach
+ * this webhook too.
+ */
+function workspaceHintOf(sub: RazorpaySubscriptionEntity): string | null {
+  const notes = notesOf(sub);
+  return notes.app === BILLING_APP_TAG && typeof notes.workspaceId === "string" ? notes.workspaceId : null;
+}
+
 function translate(body: RazorpayWebhookBody, api: RazorpayApi): BillingEvent[] {
   const occurredAt = new Date((body.created_at ?? Math.floor(Date.now() / 1000)) * 1000);
   const sub = body.payload?.subscription?.entity;
@@ -155,13 +165,13 @@ function translate(body: RazorpayWebhookBody, api: RazorpayApi): BillingEvent[] 
   const events: BillingEvent[] = [];
 
   if (body.event?.startsWith("subscription.") && sub) {
-    const hint = notesOf(sub).workspaceId;
+    const hint = workspaceHintOf(sub);
     events.push({
       kind: "subscription",
       occurredAt,
       customerId: null,
       subscriptionId: sub.id,
-      workspaceHint: typeof hint === "string" ? hint : null,
+      workspaceHint: hint,
       snapshot: razorpaySnapshot(sub),
     });
     if (body.event === "subscription.charged" && payment) {
@@ -171,15 +181,17 @@ function translate(body: RazorpayWebhookBody, api: RazorpayApi): BillingEvent[] 
         occurredAt,
         customerId: null,
         subscriptionId: sub.id,
-        workspaceHint: typeof hint === "string" ? hint : null,
+        workspaceHint: hint,
         updatesStatus: false,
         details: { paymentId: payment.id, amount: payment.amount, currency: payment.currency, invoiceId: payment.invoice_id ?? null },
       });
     }
   }
 
+  // A payment belongs to FS-04 only through one of its subscriptions (directly or via the
+  // subscription's invoice). Payment notes are never trusted: other apps on the shared account
+  // (FS-03 course orders) send payments with their own notes and no FS-04 subscription.
   if (body.event === "payment.failed" && payment) {
-    const hint = notesOf(payment).workspaceId;
     const invoiceId = payment.invoice_id ?? null;
     const subscriptionId = payment.subscription_id ?? (invoiceId ? () => api.invoiceSubscriptionId(invoiceId) : null);
     if (subscriptionId) {
@@ -191,7 +203,7 @@ function translate(body: RazorpayWebhookBody, api: RazorpayApi): BillingEvent[] 
         occurredAt,
         customerId: null,
         subscriptionId,
-        workspaceHint: typeof hint === "string" ? hint : null,
+        workspaceHint: null,
         snapshot: async (id) => razorpaySnapshot(await api.fetchSubscription(id)),
       });
     }
@@ -201,7 +213,7 @@ function translate(body: RazorpayWebhookBody, api: RazorpayApi): BillingEvent[] 
       occurredAt,
       customerId: null,
       subscriptionId,
-      workspaceHint: typeof hint === "string" ? hint : null,
+      workspaceHint: null,
       updatesStatus: false,
       details: {
         paymentId: payment.id,

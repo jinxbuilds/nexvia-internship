@@ -317,6 +317,43 @@ describe("billing with Razorpay", () => {
     });
   });
 
+  describe("events from other apps on the shared Razorpay account (FS-03)", () => {
+    it("ignores payments and subscriptions not tied to an FS-04 subscription (200, nothing changes)", async () => {
+      const subscriptionId = await upgrade(owner, ws);
+      const before = await row(ws);
+      const audits = await prisma.auditLog.count({ where: { workspaceId: ws.id } });
+      fakeRazorpayApi.calls = [];
+
+      // An FS-03 course order that failed: tagged for FS-03, no subscription, no invoice.
+      const fs03Order = { ...paymentEntity(), order_id: "order_Fs03Course", notes: { app: "fs03", courseId: "c-1" } };
+      expect(await deliver(razorpayEvent("payment.failed", { payment: fs03Order }))).toMatchObject({ ignored: "unknown workspace" });
+
+      // Payment notes are never trusted, even when they name a real FS-04 workspace.
+      const spoofed = { ...paymentEntity(), notes: { app: "fs04", workspaceId: ws.id } };
+      expect(await deliver(razorpayEvent("payment.failed", { payment: spoofed }))).toMatchObject({ ignored: "unknown workspace" });
+
+      // An invoice of someone else's subscription.
+      fakeRazorpayApi.invoices.set("inv_Fs03", "sub_Fs03Other");
+      expect(await deliver(razorpayEvent("payment.failed", { payment: paymentEntity({ invoiceId: "inv_Fs03" }) }))).toMatchObject({
+        ignored: "unknown workspace",
+      });
+
+      // A subscription created by another app, even if its notes carry an FS-04 workspace id.
+      const foreignSub = { ...subscriptionEntity({ id: "sub_Fs03Other", status: "halted" }), notes: { app: "fs03", workspaceId: ws.id } };
+      expect(await deliver(razorpayEvent("subscription.halted", { subscription: foreignSub }))).toMatchObject({ ignored: "unknown workspace" });
+
+      // Event types billing does not handle (the FS-03 order flow).
+      expect(await deliver({ entity: "event", event: "order.paid", payload: {}, created_at: 1 })).toMatchObject({ ignored: "unhandled event type" });
+      expect(await deliver({ entity: "event", event: "payment.captured", payload: {}, created_at: 1 })).toMatchObject({ ignored: "unhandled event type" });
+
+      expect(await row(ws)).toEqual(before);
+      expect((await row(ws)).providerSubscriptionId).toBe(subscriptionId);
+      expect(await prisma.auditLog.count({ where: { workspaceId: ws.id } })).toBe(audits);
+      // Foreign subscriptions are never fetched from Razorpay.
+      expect(fakeRazorpayApi.calls.some((c) => c.method === "fetchSubscription")).toBe(false);
+    });
+  });
+
   describe("cancel at end of billing cycle", () => {
     it("schedules cancellation, keeps Pro until the cycle ends, and refuses a second time", async () => {
       const id = await upgrade(owner, ws);

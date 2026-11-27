@@ -558,3 +558,14 @@ Branch `feat/fs04-billing`.
 - **Note for checks:** `node-postgres` reads Prisma's timezone-less timestamps as local time (IST), 5 h 30 min off. Read them as UTC (`types.setTypeParser(1114, v => v + "Z")`) when querying directly.
 - **Not verified in production:** cancel at end of cycle and the return to Free on `subscription.cancelled` (covered by the tests; left for the demo so acme-demo stays on Pro); `subscription.pending`/`halted` from a failed renewal (tests only).
 - **Status:** billing is **Completed and tested** in production (Razorpay test mode).
+
+### 2026-11-27 — Billing: ignore Razorpay events from other apps on the shared account
+
+FS-03 and FS-04 share one Razorpay test account, so the FS-04 webhook also receives FS-03's events.
+
+- **Gaps found while adding the test** (not seen in production):
+  - a `subscription.*` event for another app's subscription whose notes carried an FS-04 workspace id would have been applied to that workspace;
+  - a `payment.failed` whose notes named an FS-04 workspace would have been recorded there.
+- **Fix:** a subscription's `notes.workspaceId` is trusted only when `notes.app = "fs04"`. Payment notes are never trusted: a payment belongs to FS-04 only through one of its stored subscriptions (directly or via the subscription's invoice). Foreign subscriptions are never fetched from Razorpay. Anything else is acknowledged with 200 and logged ("billing event does not belong to a known workspace"); unhandled types such as `order.paid` and `payment.captured` are acknowledged as unhandled.
+- **Test:** `billing.test.ts` › "events from other apps on the shared Razorpay account (FS-03)": an FS-03 course order, a payment with spoofed FS-04 notes, an invoice of a foreign subscription, a foreign `subscription.halted` carrying an FS-04 workspace id, `order.paid` and `payment.captured`. All return 200, nothing changes, no audit rows. Server 213/213, client 68/68.
+- **Status:** **Completed and tested** locally; not deployed yet.
