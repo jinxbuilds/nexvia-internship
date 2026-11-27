@@ -38,11 +38,12 @@ export type BillingEvent =
       kind: "subscription";
       occurredAt: Date;
       customerId: string | null;
-      subscriptionId: string;
+      /** The id, or a loader for events that reference the subscription only indirectly (an invoice). */
+      subscriptionId: string | (() => Promise<string | null>);
       /** workspaceId the provider object carries in its metadata/notes, if any. */
       workspaceHint: string | null;
-      /** The state, or a loader for providers whose event does not carry it. */
-      snapshot: SubscriptionSnapshot | (() => Promise<SubscriptionSnapshot>);
+      /** The state, or a loader for events that do not carry it (it receives the subscription id). */
+      snapshot: SubscriptionSnapshot | ((subscriptionId: string) => Promise<SubscriptionSnapshot>);
     }
   | {
       kind: "payment";
@@ -51,6 +52,11 @@ export type BillingEvent =
       customerId: string | null;
       subscriptionId: string | null | (() => Promise<string | null>);
       workspaceHint: string | null;
+      /**
+       * Whether the payment outcome itself moves the subscription status (Stripe invoices). Razorpay
+       * reports status changes through subscription.* events, so its payment events only record.
+       */
+      updatesStatus: boolean;
       details: Record<string, unknown>;
     };
 

@@ -20,6 +20,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "stripe:setup": "tsx scripts/stripe-setup.ts",
     "razorpay:setup": "tsx scripts/razorpay-setup.ts",
+    "billing:reconcile": "tsx scripts/billing-reconcile.ts",
     "db:reset": "prisma migrate reset --force",
     "postinstall": "prisma generate"
   },

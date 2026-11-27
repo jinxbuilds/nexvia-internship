@@ -267,13 +267,33 @@ describe("billing with Razorpay", () => {
       expect((await billing(other, ws2.slug)).body).toMatchObject({ plan: "FREE", status: "canceled" });
     });
 
-    it("payment.failed records a failed payment (via the invoice) and marks past_due", async () => {
+    it("payment.failed records the payment and takes the status from Razorpay's subscription", async () => {
       const id = await upgrade(owner, ws);
       fakeRazorpayApi.invoices.set("inv_Test1", id);
-      await deliver(razorpayEvent("payment.failed", { payment: { ...paymentEntity({ invoiceId: "inv_Test1" }), error_description: "Card declined" } }));
+      // Razorpay retrying a renewal: the subscription itself has moved to pending.
+      fakeRazorpayApi.subscriptions.set(id, subscriptionEntity({ id, status: "pending", workspaceId: ws.id }));
+      const t = Math.floor(Date.now() / 1000) + 5;
+      await deliver(razorpayEvent("payment.failed", { payment: { ...paymentEntity({ invoiceId: "inv_Test1" }), error_description: "Card declined" } }, t));
       expect((await billing(owner, ws.slug)).body).toMatchObject({ plan: "PRO", status: "past_due" });
       const failed = await prisma.domainEvent.findFirstOrThrow({ where: { workspaceId: ws.id, type: "billing.payment_failed" } });
-      expect(failed.payload).toMatchObject({ status: "past_due", amount: 99_900, errorDescription: "Card declined" });
+      expect(failed.payload).toMatchObject({ amount: 99_900, errorDescription: "Card declined" });
+    });
+
+    it("a refused one-off charge leaves an active subscription active (seen in production)", async () => {
+      const id = await upgrade(owner, ws);
+      const t = Math.floor(Date.now() / 1000) + 5;
+      // Razorpay refuses an extra "Charge this now" but the subscription stays active.
+      await deliver(
+        razorpayEvent(
+          "payment.failed",
+          { payment: { ...paymentEntity({ subscriptionId: id }), error_code: "BAD_REQUEST_ERROR", error_description: "Mandate debit not as per frequency" } },
+          t,
+        ),
+      );
+      expect((await billing(owner, ws.slug)).body).toMatchObject({ plan: "PRO", status: "active" });
+      const audit = await prisma.auditLog.findFirstOrThrow({ where: { workspaceId: ws.id, action: "billing.payment_failed" } });
+      expect(audit.after).toMatchObject({ errorDescription: "Mandate debit not as per frequency" });
+      expect(audit.after).not.toHaveProperty("status");
     });
 
     it("ignores an older event that arrives after a newer one", async () => {

@@ -51,7 +51,7 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 | Invitations (email invite flow; model `Invitation`) | Planned |
 | Webhooks (HMAC-SHA256 over timestamp.body, 5 attempts with exponential backoff, delivery log, auto-disable after 5 failed deliveries, SSRF guard with pinned DNS, encrypted secrets; settings page) — BullMQ | Completed and tested (in production since 2026-11-24) |
 | Background jobs: in-app notifications (assigned, comment, @mention, sprint started/completed; bell), sprint reports + CSV, weekly summary (Mondays 00:00 UTC), hourly maintenance — BullMQ + transactional outbox | Completed and tested (in production since 2026-11-24) |
-| Billing in test mode + plan limits (Free: 2 projects, 5 members; Pro ₹999/month: unlimited projects, 50 members) — Razorpay (demo provider), Stripe kept but not demoed | Implemented, tested with provider fixtures; not yet run against Razorpay or deployed (Subscriptions not enabled on the Razorpay account) |
+| Billing in test mode + plan limits (Free: 2 projects, 5 members; Pro ₹999/month: unlimited projects, 50 members) — Razorpay (demo provider), Stripe kept but not demoed | Completed and tested (Razorpay, in production since 2026-11-27); Stripe: implemented and tested with fixtures, not demoed |
 | Production API image (multi-stage, non-root, healthcheck, `prisma migrate deploy` on start) + `docker-compose.prod.yml` | Completed and tested |
 | Client production config: `VITE_API_BASE_URL`, `vercel.json` (`/api/*` rewrite + SPA fallback) | Partially implemented (backend host in `vercel.json` is a placeholder until the API is deployed) |
 | GitHub Actions (test + deploy) | Planned |
@@ -161,20 +161,20 @@ Production stack, set up 2026-11-21. Secret **values** live only in the git-igno
 | Network | VNet `vnet-nexvia` (10.20.0.0/16), subnet `snet-cae` (10.20.0.0/27, delegated to `Microsoft.App/environments`) | needed for internal TCP ingress (Redis, later) |
 | Container Apps environment | `cae-nexvia`, workload profiles, Consumption profile only | default domain `salmonsea-d02a89f1.southeastasia.azurecontainerapps.io` |
 | API | Container App `ca-fs04-api`, external ingress → port 4000, 0.5 vCPU / 1 GiB, min 1 / max 2 replicas | https://ca-fs04-api.salmonsea-d02a89f1.southeastasia.azurecontainerapps.io |
-| Image | `ghcr.io/jinxbuilds/nexvia-fs04-api:<git sha>`, public package | current tag `438ed2caa4cd500e4f297683ee1dd86e980ec0d7` (2026-11-24, digest `sha256:816d6d77…`; previous `881e438…` 2026-11-23; first deployed tag `dd0ce79705c259b8ddbc40819a3f2e97040af81d`) |
+| Image | `ghcr.io/jinxbuilds/nexvia-fs04-api:<git sha>`, public package | current tag `6f113ebf53f2d773e5b84a44e19b5d37f4f59acb` (2026-11-27, billing fix; before it `0bc68634ca6af6844a535b0d7fed352e07f75e8c` the same day, and `438ed2c…` 2026-11-24, digest `sha256:816d6d77…`; previous `881e438…` 2026-11-23; first deployed tag `dd0ce79705c259b8ddbc40819a3f2e97040af81d`) |
 | Attachments | S3 bucket `nexvia-fs04-attachments-048d03` (**ap-southeast-2**), IAM user `nexvia-fs04-app` | see the attachments entry in the log |
 | Database | Neon free, AWS **ap-southeast-1**, database `neondb` | pooled URL for the API, direct URL for migrations and the seed |
 | Budget | `budget-nexvia-20`: $20/month (Nov 2026 – May 2027), alerts at 80 % and 100 % actual, 100 % forecast, sent to the subscription Owner role | subscription scope |
 | Source | private GitHub repo `jinxbuilds/nexvia-internship`, branch `main` | — |
 
 **Container App configuration**
-- Secrets: `database-url`, `direct-database-url`, `jwt-secret`, `aws-access-key-id`, `aws-secret-access-key` (the last two added 2026-11-23), `redis-url`, `webhook-secret-key` (both added 2026-11-24). `redis-url` points at `ca-redis:6379` (internal TCP ingress, short name, the same form `ca-fs03-api` uses) with the password from `FS-03/.env.production.local`.
+- Secrets: `database-url`, `direct-database-url`, `jwt-secret`, `aws-access-key-id`, `aws-secret-access-key` (the last two added 2026-11-23), `redis-url`, `webhook-secret-key` (both added 2026-11-24), `razorpay-key-id`, `razorpay-key-secret`, `razorpay-webhook-secret` (added 2026-11-27; env `BILLING_PROVIDER=razorpay` and the three `RAZORPAY_*` as secretrefs). `redis-url` points at `ca-redis:6379` (internal TCP ingress, short name, the same form `ca-fs03-api` uses) with the password from `FS-03/.env.production.local`.
 - Environment variables: `NODE_ENV=production`, `PORT=4000`, `TRUST_PROXY_HOPS=2`, `DATABASE_URL` (secretref `database-url`, pooled), `DIRECT_DATABASE_URL` (secretref `direct-database-url`), `JWT_SECRET` (secretref `jwt-secret`, newly generated for production), `STORAGE_DRIVER=s3`, `S3_BUCKET=nexvia-fs04-attachments-048d03`, `S3_REGION=ap-southeast-2`, `AWS_ACCESS_KEY_ID` (secretref `aws-access-key-id`), `AWS_SECRET_ACCESS_KEY` (secretref `aws-secret-access-key`). The URL lifetimes use the defaults (upload 300 s, download 60 s). Since 2026-11-24 also `REDIS_URL` (secretref `redis-url`), `WEBHOOK_SECRET_KEY` (secretref `webhook-secret-key`, newly generated for production) and `QUEUE_PREFIX=fs04`; `JOBS_ENABLED` uses its default (true), so both replicas run the workers.
 - Probes: **startup** HTTP `GET /api/health` (checks the database once per start; 5 s period, up to 30 failures for a Neon cold start); **liveness** TCP 4000 every 30 s; **readiness** TCP 4000 every 10 s. Liveness and readiness deliberately do not touch the database, so Neon free can suspend when idle; an always-on DB probe would use about 180 of the 100 free compute-hours a month.
 - Start-up: `docker-entrypoint.sh` runs `prisma migrate deploy` over `DIRECT_DATABASE_URL`, then starts the API. The first start applied `20261120174918_init`; revision `ca-fs04-api--0000001` (2026-11-23) applied `20261122135945_comments` and `20261122140814_attachments`. Revision `ca-fs04-api--0000002` (2026-11-24) applied `20261124064025_domain_events`, `20261124070131_notifications`, `20261124084016_webhooks` and `20261124085337_sprint_reports` (all additive).
 - Background jobs (since 2026-11-24): the BullMQ workers run inside `ca-fs04-api` (both replicas) against the shared `ca-redis` (`maxmemory 200mb`, `noeviction`, no persistence); every FS-04 key starts with `fs04:`, FS-03 uses `fs03:`. Finished jobs are kept 1 day (failed 7 days), at most 1,000 per queue. No separate worker app.
 
-**Local-only values** (`FS-04/.env.production.local`, git-ignored): `DATABASE_URL`, `DIRECT_DATABASE_URL`, `JWT_SECRET`, `SEED_USER_PASSWORD`, `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `REDIS_URL`, `WEBHOOK_SECRET_KEY`.
+**Local-only values** (`FS-04/.env.production.local`, git-ignored): `DATABASE_URL`, `DIRECT_DATABASE_URL`, `JWT_SECRET`, `SEED_USER_PASSWORD`, `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `REDIS_URL`, `WEBHOOK_SECRET_KEY`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`.
 
 **Not deployed (yet)**
 - CI/CD deployment from GitHub Actions: **Planned**. A service principal scoped to `rg-nexvia` (Contributor) can be created on this subscription; the test principal was deleted again.
@@ -535,4 +535,26 @@ Branch `feat/fs04-billing`.
   - Client 68/68 (10 files).
   - Provider APIs are faked; signature checks and event mapping are real.
 - **Not done yet.** `npm run razorpay:setup` against the account fails: the key pair is valid (Payments API 200), but the Plans API answers 401 because **Subscriptions is not enabled** on the Razorpay account. Until it is, there is no plan, no local test checkout, no deployment and no dashboard webhook.
-- **Status:** **Implemented, tested with fixtures; not yet run against Razorpay.**
+- **Status:** **Implemented, tested with fixtures; not yet run against Razorpay.** (Deployed and verified 2026-11-27, next entry.)
+
+### 2026-11-27 — P1 deployed: billing (Razorpay test mode)
+
+- **Razorpay setup.** After Subscriptions was enabled on the account, `npm run razorpay:setup` created the Pro plan `plan_U53nN008Wqqf4q` (INR 999/month). Before deploying, the real API calls were checked once with a throwaway subscription (create, fetch, cancel); it was cancelled.
+- **Deploy 1.** `feat/fs04-billing` merged into `main` as `0bc6863` (`--no-ff`) and pushed. Image `ghcr.io/jinxbuilds/nexvia-fs04-api:0bc6863…` (866 MB). `ca-fs04-api` got the secrets `razorpay-key-id`, `razorpay-key-secret`, `razorpay-webhook-secret` (values never printed) and `BILLING_PROVIDER=razorpay`. Revision `--0000003` applied the `billing` migration to Neon and became healthy.
+- **Scripted production check** (`node scripts/check-billing-prod.mjs`, throwaway `@example.test` users and workspace): **18/18 passed**.
+  - Overview: Razorpay, Free, configured, INR 999. 3rd project on Free: 402 `PLAN_LIMIT_REACHED` with the upgrade link.
+  - ADMIN reads billing; checkout, cancel and confirm by a non-OWNER: 403. Outsider: 404.
+  - OWNER checkout: test key id and a real subscription id, no key secret in the response; an abandoned checkout reuses it. Forged payment signature: 400, plan stays Free.
+  - Webhooks straight to Azure: unsigned or forged 400; signed with the production secret 200 (unknown subscription ignored); replay recognised as a duplicate.
+  - Clean-up: workspace deleted, throwaway Razorpay subscription cancelled.
+- **Dashboard webhook** (created by the user, Test Mode): URL straight to `ca-fs04-api` (not through Vercel), the production secret, 11 active events (the seven handled ones plus `subscription.authenticated`, `paused`, `resumed` and others, which are acknowledged and ignored).
+- **Real checkout** (user in the browser pane, as the acme-demo OWNER, test card 4718 6091 0820 4366): subscription `sub_U54HJIqBoOOwnX`. The payment check after Checkout switched acme-demo to Pro/active at 04:35 UTC (audit `billing.checkout_confirmed`, owner).
+- **Real webhook deliveries** (all verified, applied once, audited with the system actor, domain events written):
+  - 04:46 `subscription.charged` ("Charge this now"): period end moved forward, `billing.payment_succeeded`.
+  - 04:47 `payment.failed`: Razorpay refused a second one-off charge ("Mandate debit not as per frequency"). **Bug found:** it set acme-demo to `past_due` while Razorpay still reported the subscription active.
+  - 04:55 `subscription.charged`: back to active, period end 26 Mar 2027.
+- **Fix** (`6f113eb`, branch `fix/fs04-razorpay-payment-failed`): Razorpay payment events now only record the payment; on `payment.failed` the subscription is re-read from Razorpay and that state applied. Stripe unchanged. New `npm run billing:reconcile -- <slug>` (re-reads the subscription from the provider and applies it through the normal update path, audited as `billing.reconciled`). Server 212/212, client 68/68. Image `6f113eb…`, revision `--0000004` healthy, 100 % traffic.
+- **Reconcile of acme-demo** (production DB and keys, values not printed): Razorpay reports `active`, paid_count 2, period end 26 Mar 2027; acme-demo was already Pro/active (the 04:55 webhook had corrected it), so nothing changed and no audit row was needed. **acme-demo: Pro, active, renews 26 Mar 2027.**
+- **Note for checks:** `node-postgres` reads Prisma's timezone-less timestamps as local time (IST), 5 h 30 min off. Read them as UTC (`types.setTypeParser(1114, v => v + "Z")`) when querying directly.
+- **Not verified in production:** cancel at end of cycle and the return to Free on `subscription.cancelled` (covered by the tests; left for the demo so acme-demo stays on Pro); `subscription.pending`/`halted` from a failed renewal (tests only).
+- **Status:** billing is **Completed and tested** in production (Razorpay test mode).
