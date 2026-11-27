@@ -4,6 +4,7 @@ import { certificateQueue, closeCertificateQueue } from "../src/queue/certificat
 import { closeTranscodeQueue, transcodeQueue } from "../src/queue/transcode-queue.js";
 
 const TABLES = [
+  "LiveSession",
   "Certificate",
   "ProcessedPaymentEvent",
   "Payment",

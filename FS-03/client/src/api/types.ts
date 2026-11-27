@@ -337,3 +337,25 @@ export interface CertificateVerification {
   instructorName: string;
   issuedAt: string;
 }
+
+export type LiveSessionStatus = "SCHEDULED" | "LIVE" | "ENDED";
+
+export interface LiveSession {
+  id: string;
+  title: string;
+  scheduledAt: string;
+  status: LiveSessionStatus;
+  startedAt: string | null;
+  endedAt: string | null;
+  courseId: string;
+  course: { id: string; slug: string; title: string };
+}
+
+/** Everything the room page needs to connect; the token's grants were fixed by the server. */
+export interface LiveJoin {
+  token: string;
+  url: string;
+  role: "INSTRUCTOR" | "STUDENT";
+  title: string;
+  courseId: string;
+}

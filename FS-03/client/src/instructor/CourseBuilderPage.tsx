@@ -8,6 +8,7 @@ import { Alert, Button, Card, ErrorState, PageSpinner, StatusBadge, cx, errorMes
 import { formatDate } from "../lib/format";
 import { CourseForm } from "./CourseForm";
 import { CurriculumEditor } from "./CurriculumEditor";
+import { LiveClassesPanel } from "./LiveClassesPanel";
 
 export const courseKey = (courseId: string) => ["instructor", "course", courseId] as const;
 
@@ -34,7 +35,7 @@ export function CourseBuilderPage() {
 function Builder({ course }: { course: CourseTree }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [tab, setTab] = useState<"curriculum" | "details">(course.sections.length ? "curriculum" : "details");
+  const [tab, setTab] = useState<"curriculum" | "details" | "live">(course.sections.length ? "curriculum" : "details");
   const [detailsError, setDetailsError] = useState<string | null>(null);
   const locked = course.status === "PENDING_REVIEW";
   const canSubmit = course.status === "DRAFT" || course.status === "REJECTED";
@@ -122,7 +123,7 @@ function Builder({ course }: { course: CourseTree }) {
       </div>
 
       <div role="tablist" className="mb-4 flex gap-1 border-b border-slate-200">
-        {(["curriculum", "details"] as const).map((t) => (
+        {(["curriculum", "details", "live"] as const).map((t) => (
           <button
             key={t}
             role="tab"
@@ -131,7 +132,7 @@ function Builder({ course }: { course: CourseTree }) {
             onClick={() => setTab(t)}
             className={cx("-mb-px border-b-2 px-4 py-2 text-sm font-medium", tab === t ? "border-indigo-600 text-indigo-700" : "border-transparent text-slate-600 hover:text-slate-900")}
           >
-            {t === "curriculum" ? "Curriculum" : "Course details"}
+            {t === "curriculum" ? "Curriculum" : t === "details" ? "Course details" : "Live classes"}
           </button>
         ))}
       </div>
@@ -157,6 +158,8 @@ function Builder({ course }: { course: CourseTree }) {
             }}
           />
         </Card>
+      ) : tab === "live" ? (
+        <LiveClassesPanel course={course} />
       ) : (
         <CurriculumEditor course={course} locked={locked} />
       )}

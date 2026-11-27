@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { learn } from "../api/endpoints";
+import { learn, live } from "../api/endpoints";
 import type { MyEnrollment } from "../api/types";
 import { Badge, Card, EmptyState, ErrorState, PageHeader, PageSpinner, ProgressBar } from "../components/ui";
 import { levelLabel } from "../lib/format";
+import { LIVE_REFRESH_MS, LiveSessionList } from "../live/LiveSessionList";
 import { CertificateDownload } from "./CertificateAction";
 
 export function DashboardPage() {
@@ -12,6 +13,7 @@ export function DashboardPage() {
   return (
     <div>
       <PageHeader title="My learning" />
+      <LiveClasses />
       {enrollments.isPending ? (
         <PageSpinner />
       ) : enrollments.isError ? (
@@ -64,5 +66,16 @@ function EnrollmentCard({ enrollment: e }: { enrollment: MyEnrollment }) {
         </Link>
       </div>
     </Card>
+  );
+}
+
+function LiveClasses() {
+  const sessions = useQuery({ queryKey: ["live", "mine"], queryFn: live.mine, refetchInterval: LIVE_REFRESH_MS });
+  if (!sessions.data || sessions.data.length === 0) return null;
+  return (
+    <section className="mb-8">
+      <h2 className="mb-2 text-lg font-semibold">Live classes</h2>
+      <LiveSessionList sessions={sessions.data} showCourse />
+    </section>
   );
 }

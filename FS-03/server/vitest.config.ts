@@ -28,6 +28,10 @@ export default defineConfig({
       RAZORPAY_KEY_ID: "rzp_test_unitkey",
       RAZORPAY_KEY_SECRET: "unit_test_key_secret",
       RAZORPAY_WEBHOOK_SECRET: "unit_test_webhook_secret_0123456789",
+      // Fixed fake LiveKit project: tokens are signed locally, room deletion is replaced in tests.
+      LIVEKIT_URL: "wss://fs03-test.livekit.example",
+      LIVEKIT_API_KEY: "APItestkey",
+      LIVEKIT_API_SECRET: "test-livekit-secret-0123456789abcdef",
       APP_BASE_URL: "https://fs03.example.test",
     },
     testTimeout: 30_000,

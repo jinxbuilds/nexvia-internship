@@ -4,6 +4,7 @@ import * as videos from "../videos/videos.controller.js";
 import * as certificates from "../certificates/certificates.service.js";
 import { parseId } from "../../lib/validation.js";
 import { userOf } from "../../middleware/auth.js";
+import { addLearnerLiveRoutes } from "../live/live.routes.js";
 import * as c from "./learning.controller.js";
 
 /** Mounted at /api/learn. */
@@ -14,6 +15,8 @@ learnRouter.get("/courses/:courseId", c.coursePlayer);
 learnRouter.get("/courses/:courseId/certificate", requireRole("STUDENT"), async (req, res) => {
   res.json(await certificates.mine(userOf(req).id, parseId(req.params.courseId, "Course")));
 });
+
+addLearnerLiveRoutes(learnRouter);
 
 /**
  * Mounted at /api/lessons. Lesson access (enrolled student, the course's
