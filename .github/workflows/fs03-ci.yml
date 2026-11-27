@@ -1,0 +1,139 @@
+name: FS-03 CI/CD
+
+on:
+  pull_request:
+    paths:
+      - "FS-03/**"
+      - ".github/workflows/fs03-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "FS-03/**"
+      - ".github/workflows/fs03-ci.yml"
+    paths-ignore:
+      - "FS-03/**/*.md"
+
+concurrency:
+  group: fs03-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "26"
+  IMAGE: ghcr.io/${{ github.repository_owner }}/nexvia-fs03-api
+  AZURE_RESOURCE_GROUP: rg-nexvia
+  CONTAINER_APP: ca-fs03-api
+  HEALTH_URL: https://ca-fs03-api.salmonsea-d02a89f1.southeastasia.azurecontainerapps.io/api/health
+
+jobs:
+  server:
+    name: Server (typecheck, tests, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: FS-03/server
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: fs03
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: fs03_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U fs03 -d fs03_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        # Redis 7 defaults to maxmemory-policy noeviction, which BullMQ requires.
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+        ports: ["6379:6379"]
+    env:
+      # The suite refuses to run when these two are equal; only TEST_DATABASE_URL is connected to.
+      DATABASE_URL: postgresql://fs03:ci-only-password@localhost:5432/fs03_dev
+      TEST_DATABASE_URL: postgresql://fs03:ci-only-password@localhost:5432/fs03_test
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: ci-only-jwt-secret-at-least-32-characters-long
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: FS-03/server/package-lock.json
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  client:
+    name: Client (typecheck, tests, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: FS-03/client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: FS-03/client/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  deploy:
+    name: Build image and deploy
+    needs: [server, client]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: fs03-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: FS-03/server
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          cache-from: type=gha,scope=fs03
+          cache-to: type=gha,mode=max,scope=fs03
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Deploy API
+        run: |
+          az containerapp update --name "$CONTAINER_APP" --resource-group "$AZURE_RESOURCE_GROUP" --image "$IMAGE:${{ github.sha }}" --output none
+      - name: Deploy transcode job
+        run: |
+          az containerapp job update --name job-fs03-transcode --resource-group "$AZURE_RESOURCE_GROUP" --image "$IMAGE:${{ github.sha }}" --output none
+      - name: Health check
+        run: |
+          for i in $(seq 1 36); do
+            if curl -fsS --max-time 10 "$HEALTH_URL"; then echo; exit 0; fi
+            echo "not healthy yet ($i/36)"; sleep 5
+          done
+          echo "health check failed" >&2
+          exit 1
