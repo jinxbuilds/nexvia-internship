@@ -53,7 +53,7 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 | hls.js playback with quality menu, signature renewal and MP4 fallback; "Processing…" / Failed + Retry in the builder | Completed and tested locally (Chromium, ABR and manual switch); production browser check pending |
 | Safari playback (MSE / ManagedMediaSource through hls.js) | Implemented, not tested on a device |
 | `job-fs03-transcode` (Manual trigger) started by the API after it queues a transcode, and by reconciliation while jobs wait; managed identity with a start-only role on that one job | Completed and tested (production, 2026-11-24). Replaced the KEDA redis trigger, which could not reach `ca-redis` |
-| Stripe Checkout (test mode) → webhook creates Payment + Enrollment idempotently; platform fee / instructor share | Planned |
+| Razorpay Checkout (test mode; Stripe is unavailable in India) → webhook creates Payment + Enrollment idempotently; platform fee / instructor share. **Shared account rule:** the Razorpay test account is shared with FS-04, so every FS-03 order carries `notes.app = "fs03"`, and the webhook answers 200 and logs (without applying) any event whose entity lacks that tag; a test covers it. | Planned |
 | Certificates (pdf-lib job on 100 % completion) + public `/verify/:code` | Planned |
 | Live classes: LiveKit tokens per role, LiveSession, chat (ChatMessage) | Planned |
 | Revenue dashboard (Chart.js) from real aggregations | Planned |
