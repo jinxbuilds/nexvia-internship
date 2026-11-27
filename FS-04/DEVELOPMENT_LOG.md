@@ -54,7 +54,7 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 | Billing in test mode + plan limits (Free: 2 projects, 5 members; Pro ₹999/month: unlimited projects, 50 members) — Razorpay (demo provider), Stripe kept but not demoed | Completed and tested (Razorpay, in production since 2026-11-27); Stripe: implemented and tested with fixtures, not demoed |
 | Production API image (multi-stage, non-root, healthcheck, `prisma migrate deploy` on start) + `docker-compose.prod.yml` | Completed and tested |
 | Client production config: `VITE_API_BASE_URL`, `vercel.json` (`/api/*` rewrite + SPA fallback) | Partially implemented (backend host in `vercel.json` is a placeholder until the API is deployed) |
-| GitHub Actions (test + deploy) | Planned |
+| GitHub Actions (test + deploy) | Completed and tested (2026-11-27), see the 2026-11-27 CI/CD entry in the Log |
 | FS-04 README (setup, architecture, deviations), OpenAPI, diagrams | Planned |
 
 ### P2 — extras if time remains
@@ -176,8 +176,8 @@ Production stack, set up 2026-11-21. Secret **values** live only in the git-igno
 
 **Local-only values** (`FS-04/.env.production.local`, git-ignored): `DATABASE_URL`, `DIRECT_DATABASE_URL`, `JWT_SECRET`, `SEED_USER_PASSWORD`, `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `REDIS_URL`, `WEBHOOK_SECRET_KEY`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`.
 
-**Not deployed (yet)**
-- CI/CD deployment from GitHub Actions: **Planned**. A service principal scoped to `rg-nexvia` (Contributor) can be created on this subscription; the test principal was deleted again.
+**CI/CD**
+- CI/CD deployment from GitHub Actions: **Completed and tested** (2026-11-27), see the CI/CD entry in the Log.
 
 **Operational notes**
 - Vercel Hobby only builds commits whose author is the Vercel account's GitHub user. Earlier commits are linked to another GitHub account (the global git email), so this repository now sets a repo-local `user.email` (the jinxbuilds GitHub noreply address). History was not rewritten.
@@ -569,3 +569,16 @@ FS-03 and FS-04 share one Razorpay test account, so the FS-04 webhook also recei
 - **Fix:** a subscription's `notes.workspaceId` is trusted only when `notes.app = "fs04"`. Payment notes are never trusted: a payment belongs to FS-04 only through one of its stored subscriptions (directly or via the subscription's invoice). Foreign subscriptions are never fetched from Razorpay. Anything else is acknowledged with 200 and logged ("billing event does not belong to a known workspace"); unhandled types such as `order.paid` and `payment.captured` are acknowledged as unhandled.
 - **Test:** `billing.test.ts` › "events from other apps on the shared Razorpay account (FS-03)": an FS-03 course order, a payment with spoofed FS-04 notes, an invoice of a foreign subscription, a foreign `subscription.halted` carrying an FS-04 workspace id, `order.paid` and `payment.captured`. All return 200, nothing changes, no audit rows. Server 213/213, client 68/68.
 - **Status:** **Completed and tested** locally; not deployed yet.
+
+### 2026-11-27 — CI/CD: GitHub Actions test, build, push and deploy
+
+- **Workflow:** `.github/workflows/fs04-ci.yml`, path-filtered to `FS-04/**`. Pull requests and pushes: `npm ci`, typecheck, server tests (Postgres 16 + Redis 7 service containers), client tests, builds. Push to `main` after both pass: build the server image, push `ghcr.io/jinxbuilds/nexvia-fs04-api:<commit sha>` with `GITHUB_TOKEN`, `az containerapp update` on `ca-fs04-api`, then poll `/api/health`. Concurrency groups per project; the deploy group never cancels a running deploy. Vercel still deploys the frontend.
+- **Azure login:** OIDC, no stored passwords. User-assigned managed identity `id-gh-deploy` (`rg-nexvia`) with one federated credential for this repo's `main` branch. Custom role `Nexvia Container App Deployer` (containerApps read/write, revisions read, jobs read/write, `managedEnvironments/join/action`; no `listSecrets`), assigned only on `ca-fs04-api`, `ca-fs03-api` and `job-fs03-transcode`. Repo secrets: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`. The identity and its role are shared by both projects' workflows.
+- **ghcr:** the packages were first pushed by hand and were not linked to a repository, so `GITHUB_TOKEN` could not push. Fixed by giving `nexvia-internship` Write under each package's "Manage Actions access"; verified with `gh api user/packages/container/<package>`.
+- **Problems found and fixed:**
+  - First PR runs never started: `paths` and `paths-ignore` cannot be used on the same event. Fixed in `1d404d0` with a negated pattern in `paths` (documentation changes do not redeploy).
+  - First `main` runs failed at Azure login (`AADSTS700213`): GitHub presents the subject with the owner and repository ids (`repo:jinxbuilds@<id>/nexvia-internship@<id>:ref:refs/heads/main`), not the plain form. The credential subject was updated to that value and the failed jobs re-run. The ids are stable across repository renames.
+  - `listSecrets` was not needed by `az containerapp update`; the role was not widened.
+- **Proof:** PR run (tests and builds, deploy skipped): https://github.com/jinxbuilds/nexvia-internship/actions/runs/45957390571. Merge of PR 1 into `main` (`fd6ef13`, merge commit); run attempt 2 after the credential fix: https://github.com/jinxbuilds/nexvia-internship/actions/runs/45958005038. The first attempt tested and pushed the image, then failed at Azure login (see above).
+- **Result:** `ca-fs04-api` run `fd6ef135a76f334b24e54ae2fad345516e6823b7`; the image tag exists in ghcr; `/api/health` returns 200 after the deploy.
+- **Status:** **Completed and tested.**
