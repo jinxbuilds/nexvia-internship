@@ -172,6 +172,7 @@ function translate(body: RazorpayWebhookBody, api: RazorpayApi): BillingEvent[] 
         customerId: null,
         subscriptionId: sub.id,
         workspaceHint: typeof hint === "string" ? hint : null,
+        updatesStatus: false,
         details: { paymentId: payment.id, amount: payment.amount, currency: payment.currency, invoiceId: payment.invoice_id ?? null },
       });
     }
@@ -180,14 +181,28 @@ function translate(body: RazorpayWebhookBody, api: RazorpayApi): BillingEvent[] 
   if (body.event === "payment.failed" && payment) {
     const hint = notesOf(payment).workspaceId;
     const invoiceId = payment.invoice_id ?? null;
+    const subscriptionId = payment.subscription_id ?? (invoiceId ? () => api.invoiceSubscriptionId(invoiceId) : null);
+    if (subscriptionId) {
+      // A failed payment does not by itself say what happened to the subscription (Razorpay also
+      // refuses one-off charges, e.g. "Mandate debit not as per frequency"), so re-read the
+      // subscription from Razorpay instead of guessing its status.
+      events.push({
+        kind: "subscription",
+        occurredAt,
+        customerId: null,
+        subscriptionId,
+        workspaceHint: typeof hint === "string" ? hint : null,
+        snapshot: async (id) => razorpaySnapshot(await api.fetchSubscription(id)),
+      });
+    }
     events.push({
       kind: "payment",
       outcome: "failed",
       occurredAt,
       customerId: null,
-      subscriptionId:
-        payment.subscription_id ?? (invoiceId ? () => api.invoiceSubscriptionId(invoiceId) : null),
+      subscriptionId,
       workspaceHint: typeof hint === "string" ? hint : null,
+      updatesStatus: false,
       details: {
         paymentId: payment.id,
         amount: payment.amount,

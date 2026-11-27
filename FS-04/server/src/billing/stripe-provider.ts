@@ -173,6 +173,7 @@ function translate(event: Stripe.Event, api: StripeApi): BillingEvent[] {
           customerId: idOf(invoice.customer),
           subscriptionId: idOf(invoice.parent?.subscription_details?.subscription),
           workspaceHint: invoice.parent?.subscription_details?.metadata?.workspaceId ?? null,
+          updatesStatus: true,
           details: {
             invoiceId: invoice.id,
             amountDue: invoice.amount_due,

@@ -121,10 +121,14 @@ async function applyPayment(
   if (subscriptionId && row.providerSubscriptionId && subscriptionId !== row.providerSubscriptionId) return [];
   if (event.customerId && row.providerCustomerId && event.customerId !== row.providerCustomerId) return [];
 
+  // Providers whose payment events do not move the status (Razorpay) report it through
+  // subscription events; their payments are only recorded.
   let status: SubscriptionStatus = row.status;
-  if (event.outcome === "failed" && (row.status === "active" || row.status === "trialing")) status = "past_due";
-  if (event.outcome === "succeeded" && (row.status === "past_due" || row.status === "unpaid" || row.status === "incomplete")) {
-    status = "active";
+  if (event.updatesStatus) {
+    if (event.outcome === "failed" && (row.status === "active" || row.status === "trialing")) status = "past_due";
+    if (event.outcome === "succeeded" && (row.status === "past_due" || row.status === "unpaid" || row.status === "incomplete")) {
+      status = "active";
+    }
   }
   if (status !== row.status) await tx.subscription.update({ where: { id: row.id }, data: { status } });
   const type = event.outcome === "failed" ? "billing.payment_failed" : "billing.payment_succeeded";
@@ -156,11 +160,8 @@ export async function applyWebhook(provider: ProviderName, webhook: VerifiedWebh
     const prepared: { workspaceId: string; event: BillingEvent; snapshot?: SubscriptionSnapshot; subscriptionId: string | null }[] = [];
     for (const event of webhook.events) {
       const subscriptionId =
-        event.kind === "subscription"
-          ? event.subscriptionId
-          : typeof event.subscriptionId === "function"
-            ? await event.subscriptionId()
-            : event.subscriptionId;
+        typeof event.subscriptionId === "function" ? await event.subscriptionId() : event.subscriptionId;
+      if (event.kind === "subscription" && !subscriptionId) continue;
       const workspaceId = await resolveWorkspace(provider, {
         subscriptionId,
         customerId: event.customerId,
@@ -170,7 +171,7 @@ export async function applyWebhook(provider: ProviderName, webhook: VerifiedWebh
       const snapshot =
         event.kind === "subscription"
           ? typeof event.snapshot === "function"
-            ? await event.snapshot()
+            ? await event.snapshot(subscriptionId!)
             : event.snapshot
           : undefined;
       prepared.push({ workspaceId, event, snapshot, subscriptionId });
