@@ -1,0 +1,13 @@
+{
+  "name": "nexvia-screenshots",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Captures the README screenshots from the deployed apps with the seeded demo accounts.",
+  "type": "module",
+  "scripts": {
+    "capture": "node capture.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.55.0"
+  }
+}

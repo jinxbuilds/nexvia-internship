@@ -1,0 +1,1213 @@
+openapi: 3.0.3
+info:
+  title: FS-03 Learning Management System API
+  version: 1.0.0
+  description: |
+    REST API behind https://nexvia-fs03.vercel.app (the frontend rewrites `/api/*` to the API).
+
+    **Coverage.** Full request and response schemas are given for auth, the public catalog, instructor
+    courses and lessons, enrollment, payments and live sessions. Quizzes, video upload and processing,
+    progress, certificates, admin review and revenue are documented at summary level (path, method, access
+    rule, main responses); exact bodies are in `server/src/modules/<module>/*.schemas.ts`.
+
+    **Roles** are STUDENT, INSTRUCTOR and ADMIN. The role is re-read from the database on each request.
+    Instructors only reach their own courses (another instructor's ids return 404). Students only reach
+    lessons of courses they are enrolled in (403 `NOT_ENROLLED` otherwise).
+
+    **Quiz answers never leave the server:** student-facing responses contain no `isCorrect`, and an
+    attempt returns only score and pass/fail.
+
+    **Errors** have the shape `{ "error": { "code", "message", "details"? } }`.
+  license:
+    name: Internship project, no licence granted
+servers:
+  - url: https://nexvia-fs03.vercel.app/api
+    description: Production (Vercel rewrite to Azure Container Apps)
+  - url: http://localhost:4100/api
+    description: Local development
+tags:
+  - name: Auth
+  - name: Catalog
+  - name: Instructor
+  - name: Learning
+  - name: Quizzes
+  - name: Video
+  - name: Payments
+  - name: Certificates
+  - name: Live
+  - name: Admin
+  - name: Revenue
+  - name: Health
+security:
+  - sessionCookie: []
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness and database check
+      security: []
+      responses:
+        "200":
+          description: API and database reachable
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Register as a student or instructor and sign in
+      description: "Rate limited (20 per 15 minutes per client). `role: ADMIN` is rejected; admins come from the seed only."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, name, password]
+              properties:
+                email: { type: string, format: email }
+                name: { type: string }
+                password: { type: string, minLength: 8 }
+                role: { type: string, enum: [STUDENT, INSTRUCTOR], default: STUDENT }
+      responses:
+        "201":
+          description: Created; sets the session cookie
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Sign in
+      description: Sets an httpOnly, Secure (production), SameSite=Lax cookie holding a JWT.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Sign out
+      security: []
+      responses:
+        "204": { description: Signed out }
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Current user
+      responses:
+        "200":
+          description: User
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /auth/session:
+    get:
+      tags: [Auth]
+      summary: Restore the session on page load (always 200; `user` is null when signed out)
+      security: []
+      responses:
+        "200":
+          description: Session state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    type: object
+                    nullable: true
+                    properties:
+                      id: { type: string, format: uuid }
+                      email: { type: string, format: email }
+                      name: { type: string }
+                      role: { $ref: "#/components/schemas/Role" }
+  /courses:
+    get:
+      tags: [Catalog]
+      summary: Search the public catalog (published courses only)
+      security: []
+      parameters:
+        - { name: search, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: category, in: query, schema: { type: string, maxLength: 50 } }
+        - name: level
+          in: query
+          schema: { $ref: "#/components/schemas/CourseLevel" }
+        - { name: free, in: query, schema: { type: string, enum: ["true", "false"] } }
+        - { name: minPrice, in: query, schema: { type: integer, minimum: 0 }, description: In paise }
+        - { name: maxPrice, in: query, schema: { type: integer, minimum: 0 }, description: In paise }
+        - { name: sort, in: query, schema: { type: string, enum: [newest, price_asc, price_desc, title], default: newest } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 12 } }
+      responses:
+        "200":
+          description: Page of courses
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/CourseSummary" }
+                  page: { type: integer }
+                  pageSize: { type: integer }
+                  total: { type: integer }
+        "400": { $ref: "#/components/responses/ValidationError" }
+  /courses/categories:
+    get:
+      tags: [Catalog]
+      summary: Categories that have at least one published course
+      security: []
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+  /courses/{slug}:
+    get:
+      tags: [Catalog]
+      summary: Course page
+      description: Shows the outline (titles, types, durations) but no lesson content. When signed in, `viewer` says whether the caller is enrolled or is the course's instructor.
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Course with outline
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CourseDetail" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /courses/{courseId}/enroll:
+    post:
+      tags: [Catalog]
+      summary: Enroll in a free course (students only)
+      description: Repeating the call is idempotent (200 instead of 201). A paid course is refused with 402 `PAYMENT_REQUIRED`; paid courses are bought through checkout.
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      responses:
+        "200":
+          description: Already enrolled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Enrollment" }
+        "201":
+          description: Enrolled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Enrollment" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "402":
+          description: The course is paid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                error: { code: PAYMENT_REQUIRED, message: "This is a paid course. Buy it through checkout." }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /courses/{courseId}/checkout:
+    post:
+      tags: [Payments]
+      summary: Create a Razorpay order for a paid course (students only)
+      description: |
+        Creates a Razorpay order in INR with `notes.app = "fs03"` and stores a `Payment` (status CREATED)
+        with the 20 % platform fee and the instructor share. Test mode only: the server accepts `rzp_test_` keys.
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      responses:
+        "201":
+          description: Order for Razorpay Checkout
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  keyId: { type: string, description: Public Razorpay test key id, example: "rzp_test_..." }
+                  orderId: { type: string }
+                  amount: { type: integer, description: Paise }
+                  currency: { type: string, example: INR }
+                  name: { type: string }
+                  description: { type: string }
+                  prefill:
+                    type: object
+                    properties:
+                      name: { type: string }
+                      email: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /courses/{courseId}/checkout/confirm:
+    post:
+      tags: [Payments]
+      summary: Verify the payment signature returned by Razorpay Checkout
+      description: Checks `HMAC-SHA256(order_id|payment_id, key secret)` in constant time; the order must belong to the caller and to this course. Settling is idempotent and races safely with the webhook.
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId, paymentId, signature]
+              properties:
+                orderId: { type: string, maxLength: 100 }
+                paymentId: { type: string, maxLength: 100 }
+                signature: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: Verified and enrolled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enrolled: { type: boolean }
+                  courseId: { type: string, format: uuid }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /payments/webhook:
+    post:
+      tags: [Payments]
+      summary: Razorpay webhook (`payment.captured`, `order.paid`)
+      description: |
+        Not called by the frontend. The `X-Razorpay-Signature` is verified over the **raw** body and each
+        `x-razorpay-event-id` is applied once. The Razorpay test account is shared with FS-04, so any event
+        whose notes lack `app = "fs03"` is answered 200, logged and ignored.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Applied, duplicate, or ignored
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  received: { type: boolean }
+                  duplicate: { type: boolean }
+                  ignored: { type: string, example: not an fs03 event }
+        "400": { description: Missing or invalid signature }
+  /instructor/courses:
+    get:
+      tags: [Instructor]
+      summary: The instructor's own courses
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Instructor]
+      summary: Create a draft course
+      description: Prices are in paise (INR); 0 is free, otherwise at least 100 (₹1.00, Razorpay's minimum), at most 1,000,000.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CourseInput" }
+      responses:
+        "201":
+          description: Created (status DRAFT)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CourseSummary" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /instructor/courses/{courseId}:
+    parameters:
+      - $ref: "#/components/parameters/CourseId"
+    get:
+      tags: [Instructor]
+      summary: Course with sections, lessons and video status
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [Instructor]
+      summary: Update course fields
+      description: Published courses stay editable without re-review; content is locked (409) only while PENDING_REVIEW.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CourseInput" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CourseSummary" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [Instructor]
+      summary: Delete a draft or rejected course without enrollments
+      responses:
+        "204": { description: Deleted (its video files are removed too) }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /instructor/courses/{courseId}/submit:
+    post:
+      tags: [Instructor]
+      summary: Submit for review
+      description: Runs a readiness check. 422 `COURSE_INCOMPLETE` lists the blockers (empty course or section, video lesson without upload, quiz without questions, empty text lesson).
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422":
+          description: Course is not ready
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /instructor/courses/{courseId}/sections:
+    post:
+      tags: [Instructor]
+      summary: Add a section
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 120 }
+      responses:
+        "201": { $ref: "#/components/responses/Summary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /instructor/courses/{courseId}/sections/order:
+    put:
+      tags: [Instructor]
+      summary: Reorder sections (the full ordered id list; anything else is rejected)
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sectionIds]
+              properties:
+                sectionIds:
+                  type: array
+                  maxItems: 500
+                  items: { type: string, format: uuid }
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /instructor/sections/{sectionId}:
+    parameters:
+      - name: sectionId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [Instructor]
+      summary: Rename a section
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Instructor]
+      summary: Delete a section and its lessons
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /instructor/sections/{sectionId}/lessons:
+    post:
+      tags: [Instructor]
+      summary: Add a lesson (type is fixed at creation)
+      parameters:
+        - name: sectionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, type]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 120 }
+                type: { $ref: "#/components/schemas/LessonType" }
+                textContent: { type: string, maxLength: 50000, nullable: true }
+                durationSeconds: { type: integer, minimum: 0, maximum: 86400, nullable: true }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Lesson" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /instructor/sections/{sectionId}/lessons/order:
+    put:
+      tags: [Instructor]
+      summary: Reorder lessons in a section
+      parameters:
+        - name: sectionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lessonIds]
+              properties:
+                lessonIds:
+                  type: array
+                  maxItems: 500
+                  items: { type: string, format: uuid }
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /instructor/lessons/{lessonId}:
+    parameters:
+      - $ref: "#/components/parameters/LessonId"
+    patch:
+      tags: [Instructor]
+      summary: Update title, text or duration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, minLength: 1, maxLength: 120 }
+                textContent: { type: string, maxLength: 50000, nullable: true }
+                durationSeconds: { type: integer, minimum: 0, maximum: 86400, nullable: true }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Lesson" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Instructor]
+      summary: Delete a lesson
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /instructor/lessons/{lessonId}/quiz:
+    parameters:
+      - $ref: "#/components/parameters/LessonId"
+    get:
+      tags: [Quizzes]
+      summary: Quiz with correct answers (instructor view)
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Quizzes]
+      summary: Save the whole quiz (replaces all questions)
+      description: Earlier attempts keep the score they were graded with.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                passingScore: { type: integer, minimum: 0, maximum: 100, default: 70 }
+                questions:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [type, prompt, options]
+                    properties:
+                      type: { type: string, enum: [SINGLE, MULTIPLE, TRUE_FALSE] }
+                      prompt: { type: string, maxLength: 1000 }
+                      options:
+                        type: array
+                        minItems: 2
+                        maxItems: 10
+                        items:
+                          type: object
+                          required: [text, isCorrect]
+                          properties:
+                            text: { type: string, maxLength: 500 }
+                            isCorrect: { type: boolean }
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /instructor/lessons/{lessonId}/video:
+    post:
+      tags: [Video]
+      summary: Register a video upload and get an upload URL
+      description: With the S3 driver the URL is a presigned S3 PUT that signs Content-Type and Content-Length; with the local driver it points at the API. Only MP4 and WebM up to `MAX_VIDEO_BYTES` are accepted.
+      parameters:
+        - $ref: "#/components/parameters/LessonId"
+      responses:
+        "201": { $ref: "#/components/responses/Summary" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /instructor/videos/{assetId}/content:
+    put:
+      tags: [Video]
+      summary: Upload bytes (local storage driver only)
+      parameters:
+        - $ref: "#/components/parameters/AssetId"
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /instructor/videos/{assetId}/complete:
+    post:
+      tags: [Video]
+      summary: Confirm an upload (checks existence, size and magic bytes) and queue transcoding
+      description: Marks the asset UPLOADED, then a BullMQ `transcode` job converts it to HLS (360p and 720p, H.264/AAC, 6 s segments). Status moves PROCESSING → READY or FAILED.
+      parameters:
+        - $ref: "#/components/parameters/AssetId"
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /instructor/videos/{assetId}/retry:
+    post:
+      tags: [Video]
+      summary: Retry a FAILED transcode
+      parameters:
+        - $ref: "#/components/parameters/AssetId"
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /instructor/courses/{courseId}/live-sessions:
+    parameters:
+      - $ref: "#/components/parameters/CourseId"
+    get:
+      tags: [Live]
+      summary: Live sessions of the instructor's course
+      responses:
+        "200":
+          description: List
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/LiveSession" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [Live]
+      summary: Schedule a live class (published courses only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, scheduledAt]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 120 }
+                scheduledAt: { type: string, format: date-time }
+      responses:
+        "201":
+          description: Scheduled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LiveSession" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /instructor/live-sessions/{sessionId}/start:
+    post:
+      tags: [Live]
+      summary: Start a class (SCHEDULED → LIVE; compare-and-set)
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200":
+          description: Started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LiveSession" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /instructor/live-sessions/{sessionId}/end:
+    post:
+      tags: [Live]
+      summary: End a class for everyone (LIVE → ENDED)
+      description: Deletes the LiveKit room first; if that fails the session stays LIVE (502) so ending can be retried.
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200":
+          description: Ended
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LiveSession" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "502": { description: LiveKit room could not be deleted; the session stays LIVE }
+  /instructor/live-sessions/{sessionId}:
+    delete:
+      tags: [Live]
+      summary: Cancel a scheduled class
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "204": { description: Cancelled }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /learn/courses/{courseId}/live-sessions:
+    get:
+      tags: [Live]
+      summary: Scheduled and live classes of a course (enrolled students, or its instructor or an admin previewing)
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      responses:
+        "200":
+          description: List (the room name is never sent)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/LiveSession" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /learn/live-sessions:
+    get:
+      tags: [Live]
+      summary: Upcoming and live classes across the student's courses (dashboard)
+      responses:
+        "200":
+          description: List
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/LiveSession" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /live-sessions/{sessionId}/token:
+    post:
+      tags: [Live]
+      summary: Get a LiveKit join token for a live class
+      description: |
+        The course's instructor gets publish, publish-data, subscribe and room-admin grants. An enrolled
+        student gets subscribe and publish-data only (`canPublish: false`: no camera or microphone, chat only).
+        Everyone else, admins included, gets 403 `NOT_IN_CLASS`; before LIVE or after ENDED 403
+        `SESSION_NOT_LIVE`. `Cache-Control: no-store`. 503 when LiveKit is not configured. TTL 600 s by default.
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200":
+          description: Token
+          headers:
+            Cache-Control:
+              schema: { type: string, example: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string, description: LiveKit JWT }
+                  url: { type: string, description: LiveKit project URL }
+                  role: { type: string }
+                  title: { type: string }
+                  courseId: { type: string, format: uuid }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: Not in this class, or the session is not live
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { description: LiveKit is not configured }
+  /learn/enrollments:
+    get:
+      tags: [Learning]
+      summary: The student's enrollments with progress and `resumeLessonId`
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /learn/courses/{courseId}:
+    get:
+      tags: [Learning]
+      summary: Course player data (outline, completion ticks, progress)
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /learn/courses/{courseId}/certificate:
+    get:
+      tags: [Certificates]
+      summary: The student's certificate for a course, if issued
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /lessons/{lessonId}:
+    get:
+      tags: [Learning]
+      summary: Lesson content
+      description: Enrolled student, the course's instructor, or an admin. Not enrolled is 403 `NOT_ENROLLED`; an unpublished course is 404.
+      parameters:
+        - $ref: "#/components/parameters/LessonId"
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /lessons/{lessonId}/video:
+    get:
+      tags: [Video]
+      summary: Stream the original video or return a signed playback URL (HTTP Range supported)
+      parameters:
+        - $ref: "#/components/parameters/LessonId"
+      responses:
+        "200": { description: Video or playback details }
+        "206": { description: Partial content }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "416": { description: Range not satisfiable }
+  /lessons/{lessonId}/hls/{file}:
+    get:
+      tags: [Video]
+      summary: HLS master playlist (signed CloudFront delivery)
+      parameters:
+        - $ref: "#/components/parameters/LessonId"
+        - name: file
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /lessons/{lessonId}/hls/{rendition}/{file}:
+    get:
+      tags: [Video]
+      summary: HLS rendition playlist or segment
+      parameters:
+        - $ref: "#/components/parameters/LessonId"
+        - name: rendition
+          in: path
+          required: true
+          schema: { type: string }
+        - name: file
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /lessons/{lessonId}/progress:
+    put:
+      tags: [Learning]
+      summary: Save the video position
+      parameters:
+        - $ref: "#/components/parameters/LessonId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [positionSeconds]
+              properties:
+                positionSeconds: { type: integer, minimum: 0, maximum: 86400 }
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /lessons/{lessonId}/complete:
+    post:
+      tags: [Learning]
+      summary: Mark a lesson complete (idempotent; quiz lessons complete by passing)
+      description: Completing the last lesson issues the certificate and queues the PDF job.
+      parameters:
+        - $ref: "#/components/parameters/LessonId"
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /lessons/{lessonId}/quiz:
+    get:
+      tags: [Quizzes]
+      summary: Quiz as a student sees it (no correct answers)
+      parameters:
+        - $ref: "#/components/parameters/LessonId"
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /lessons/{lessonId}/quiz/attempts:
+    get:
+      tags: [Quizzes]
+      summary: The student's earlier attempts
+      parameters:
+        - $ref: "#/components/parameters/LessonId"
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+    post:
+      tags: [Quizzes]
+      summary: Submit answers; graded on the server
+      description: Returns score, correct count, total and `passed` only, with no per-question breakdown. MULTIPLE questions are all-or-nothing; the score rounds down.
+      parameters:
+        - $ref: "#/components/parameters/LessonId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answers]
+              properties:
+                answers:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [questionId, optionIds]
+                    properties:
+                      questionId: { type: string, format: uuid }
+                      optionIds:
+                        type: array
+                        maxItems: 10
+                        items: { type: string, format: uuid }
+      responses:
+        "201":
+          description: Graded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  score: { type: integer, minimum: 0, maximum: 100 }
+                  correctCount: { type: integer }
+                  totalQuestions: { type: integer }
+                  passed: { type: boolean }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /certificates/verify/{code}:
+    get:
+      tags: [Certificates]
+      summary: Public certificate verification
+      description: Rate limited. Returns only the student's name, course, instructor and date. The code is case-insensitive.
+      security: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string, example: FS3-ABCD-EFGH-JKLM }
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /certificates/{id}/download:
+    get:
+      tags: [Certificates]
+      summary: Short-lived presigned URL for the certificate PDF (owner only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /certificates/{id}/file:
+    get:
+      tags: [Certificates]
+      summary: Certificate PDF (local storage driver only; owner only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: PDF
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/courses:
+    get:
+      tags: [Admin]
+      summary: Review queue (admins only)
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/courses/{courseId}:
+    get:
+      tags: [Admin]
+      summary: Full course including quiz answers (read-only, admins only)
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/courses/{courseId}/approve:
+    post:
+      tags: [Admin]
+      summary: Approve and publish (conditional update; concurrent decisions cannot both succeed)
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /admin/courses/{courseId}/reject:
+    post:
+      tags: [Admin]
+      summary: Reject with a reason of at least 10 characters
+      parameters:
+        - $ref: "#/components/parameters/CourseId"
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /instructor/revenue:
+    get:
+      tags: [Revenue]
+      summary: Revenue by month and per course for the instructor's own courses (SQL aggregations)
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/revenue:
+    get:
+      tags: [Revenue]
+      summary: Platform totals with the fee kept and the amount owed to instructors
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: fs03_session
+      description: JWT in an httpOnly cookie set by /auth/login or /auth/register. Browsers send it automatically.
+  parameters:
+    CourseId:
+      name: courseId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    LessonId:
+      name: lessonId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    AssetId:
+      name: assetId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Summary:
+      description: Success. The body is documented in the module's `*.schemas.ts` and service (summary-level entry).
+      content:
+        application/json:
+          schema: { type: object, additionalProperties: true }
+    ValidationError:
+      description: Body or query failed validation
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Request validation failed
+              details: [{ path: title, message: "Too small: expected string to have >=3 characters" }]
+    Unauthorized:
+      description: Not signed in
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Wrong role, not enrolled (`NOT_ENROLLED`), or not allowed in this class (`NOT_IN_CLASS`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Not found, or it belongs to another instructor or an unpublished course
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: A rule was violated (duplicate value, illegal state, locked while in review)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: Too many requests
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: NOT_ENROLLED }
+            message: { type: string }
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  path: { type: string }
+                  message: { type: string }
+    Role:
+      type: string
+      enum: [STUDENT, INSTRUCTOR, ADMIN]
+    CourseLevel:
+      type: string
+      enum: [BEGINNER, INTERMEDIATE, ADVANCED]
+    CourseStatus:
+      type: string
+      enum: [DRAFT, PENDING_REVIEW, PUBLISHED, REJECTED]
+    LessonType:
+      type: string
+      enum: [VIDEO, QUIZ, TEXT]
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        name: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+    CourseInput:
+      type: object
+      required: [title, description, category]
+      properties:
+        title: { type: string, minLength: 3, maxLength: 120 }
+        subtitle: { type: string, maxLength: 160, nullable: true }
+        description: { type: string, minLength: 1, maxLength: 5000 }
+        category: { type: string, minLength: 1, maxLength: 50 }
+        level: { $ref: "#/components/schemas/CourseLevel" }
+        priceCents:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          default: 0
+          description: Paise (INR). 0 is free; otherwise at least 100.
+    CourseSummary:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        title: { type: string }
+        subtitle: { type: string, nullable: true }
+        category: { type: string }
+        level: { $ref: "#/components/schemas/CourseLevel" }
+        priceCents: { type: integer }
+        currency: { type: string, example: inr }
+        status: { $ref: "#/components/schemas/CourseStatus" }
+    CourseDetail:
+      allOf:
+        - $ref: "#/components/schemas/CourseSummary"
+        - type: object
+          properties:
+            description: { type: string }
+            instructor:
+              type: object
+              properties:
+                id: { type: string, format: uuid }
+                name: { type: string }
+            sections:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  title: { type: string }
+                  lessons:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        title: { type: string }
+                        type: { $ref: "#/components/schemas/LessonType" }
+                        durationSeconds: { type: integer, nullable: true }
+            viewer:
+              type: object
+              nullable: true
+              description: null when signed out.
+              properties:
+                enrolled: { type: boolean }
+                isInstructor: { type: boolean }
+    Lesson:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        sectionId: { type: string, format: uuid }
+        title: { type: string }
+        type: { $ref: "#/components/schemas/LessonType" }
+        position: { type: integer }
+        textContent: { type: string, nullable: true }
+        durationSeconds: { type: integer, nullable: true }
+    Enrollment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        courseId: { type: string, format: uuid }
+        source: { type: string, enum: [FREE, PURCHASE] }
+    LiveSession:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        courseId: { type: string, format: uuid }
+        title: { type: string }
+        scheduledAt: { type: string, format: date-time }
+        status: { type: string, enum: [SCHEDULED, LIVE, ENDED] }
+        startedAt: { type: string, format: date-time, nullable: true }
+        endedAt: { type: string, format: date-time, nullable: true }

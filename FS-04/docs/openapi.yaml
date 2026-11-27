@@ -1,0 +1,1316 @@
+openapi: 3.0.3
+info:
+  title: FS-04 Multi-Tenant Project Management API
+  version: 1.0.0
+  description: |
+    REST API behind https://nexvia-fs04-jinx.vercel.app (the frontend rewrites `/api/*` to the API).
+
+    **Coverage.** Full request and response schemas are given for auth, workspaces, projects, issues,
+    sprints and billing. The other modules (boards, workflows, comments, attachments, members,
+    notifications, reports, webhooks, audit log) are documented at summary level: path, method,
+    required permission and the common responses. Their exact bodies are in
+    `server/src/modules/<module>/*.schemas.ts`.
+
+    **Tenancy.** Everything under `/api/w/{workspaceSlug}` is scoped to one workspace. The caller must be
+    a member; a non-member and a foreign resource id both get **404**, so another workspace's ids are
+    never confirmed to exist. Each operation lists its permission in `x-permission`
+    (roles: OWNER, ADMIN, MEMBER, VIEWER; the single map is `server/src/auth/permissions.ts`).
+
+    **Errors** always have the shape `{ "error": { "code", "message", "details"? } }`.
+  license:
+    name: Internship project, no licence granted
+servers:
+  - url: https://nexvia-fs04-jinx.vercel.app/api
+    description: Production (Vercel rewrite to Azure Container Apps)
+  - url: http://localhost:4000/api
+    description: Local development
+tags:
+  - name: Auth
+  - name: Workspaces
+  - name: Members
+  - name: Projects
+  - name: Boards
+  - name: Workflows
+  - name: Issues
+  - name: Sprints
+  - name: Comments
+  - name: Attachments
+  - name: Notifications
+  - name: Reports
+  - name: Webhooks
+  - name: Audit
+  - name: Billing
+  - name: Health
+security:
+  - sessionCookie: []
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness and database check
+      security: []
+      responses:
+        "200":
+          description: API and database reachable
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Create an account and sign in
+      description: Rate limited (20 requests per 15 minutes per client). Sets the session cookie.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, name, password]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+                name: { type: string, minLength: 1, maxLength: 100 }
+                password: { type: string, minLength: 8, maxLength: 128 }
+      responses:
+        "201":
+          description: Account created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Profile" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Sign in
+      description: Rate limited. Sets an httpOnly, Secure (production), SameSite=Lax cookie holding a JWT.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Profile" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Sign out (clears the cookie)
+      security: []
+      responses:
+        "204": { description: Signed out }
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Current user with workspace memberships
+      responses:
+        "200":
+          description: Profile
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Profile" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /auth/session:
+    get:
+      tags: [Auth]
+      summary: Restore the session on page load
+      description: Always 200. `user` is null when signed out, so the client never sees a 401 on load.
+      security: []
+      responses:
+        "200":
+          description: Session state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    type: object
+                    nullable: true
+                    allOf:
+                      - $ref: "#/components/schemas/Profile"
+  /workspaces:
+    get:
+      tags: [Workspaces]
+      summary: Workspaces the caller belongs to
+      responses:
+        "200":
+          description: List
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/WorkspaceMembership" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Workspaces]
+      summary: Create a workspace (the caller becomes OWNER)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 80 }
+                slug:
+                  type: string
+                  minLength: 3
+                  maxLength: 40
+                  pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                  description: Generated from the name when omitted.
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Workspace" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /w/{workspaceSlug}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+    get:
+      tags: [Workspaces]
+      summary: Workspace with the caller's role and permissions
+      x-permission: workspace:read
+      responses:
+        "200":
+          description: Workspace
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Workspace"
+                  - type: object
+                    properties:
+                      role: { $ref: "#/components/schemas/Role" }
+                      permissions:
+                        type: array
+                        items: { type: string, example: "issue:write" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [Workspaces]
+      summary: Rename the workspace
+      x-permission: workspace:update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 80 }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Workspace" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Workspaces]
+      summary: Delete the workspace and everything in it
+      x-permission: workspace:delete
+      responses:
+        "204": { description: Deleted }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /w/{workspaceSlug}/members:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+    get:
+      tags: [Members]
+      summary: List members
+      x-permission: member:read
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [Members]
+      summary: Add an already-registered user by email
+      description: Subject to the plan's member limit (402 PLAN_LIMIT_REACHED). The email invitation flow is not implemented.
+      x-permission: member:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+                role: { $ref: "#/components/schemas/Role" }
+      responses:
+        "201": { $ref: "#/components/responses/Summary" }
+        "402": { $ref: "#/components/responses/PlanLimit" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /w/{workspaceSlug}/members/{userId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - name: userId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [Members]
+      summary: Change a member's role
+      x-permission: member:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { $ref: "#/components/schemas/Role" }
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Members]
+      summary: Remove a member, or leave the workspace
+      description: Any member may remove themselves; removing someone else needs `member:manage`. Their issues are unassigned.
+      x-permission: member:read
+      responses:
+        "204": { description: Removed }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /w/{workspaceSlug}/projects:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+    get:
+      tags: [Projects]
+      summary: List projects
+      x-permission: project:read
+      responses:
+        "200":
+          description: List
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Project" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [Projects]
+      summary: Create a project (with its default workflow and board)
+      description: Subject to the plan's project limit (402 PLAN_LIMIT_REACHED).
+      x-permission: project:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, name]
+              properties:
+                key:
+                  type: string
+                  pattern: "^[A-Z][A-Z0-9]{1,9}$"
+                  description: Upper-cased; 2 to 10 letters or digits, starting with a letter. Prefix of issue keys such as PROJ-42.
+                name: { type: string, minLength: 1, maxLength: 100 }
+                description: { type: string, maxLength: 5000 }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "402": { $ref: "#/components/responses/PlanLimit" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /w/{workspaceSlug}/projects/{projectId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Projects]
+      summary: Get a project
+      x-permission: project:read
+      responses:
+        "200":
+          description: Project
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [Projects]
+      summary: Update name or description
+      x-permission: project:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+                description: { type: string, maxLength: 5000, nullable: true }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Projects]
+      summary: Delete a project and its issues, boards, sprints and attachments
+      x-permission: project:write
+      responses:
+        "204": { description: Deleted }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /w/{workspaceSlug}/projects/{projectId}/issues:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Issues]
+      summary: List and filter issues
+      x-permission: issue:read
+      parameters:
+        - { name: statusId, in: query, schema: { type: string, format: uuid } }
+        - { name: sprintId, in: query, schema: { type: string, format: uuid } }
+        - { name: assigneeId, in: query, schema: { type: string, format: uuid } }
+        - { name: q, in: query, schema: { type: string, maxLength: 200 }, description: Text search }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: Page of issues
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Issue" }
+                  total: { type: integer }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [Issues]
+      summary: Create an issue
+      description: Gets the next key for the project (for example `PROJ-42`) and a fractional-index rank. Writes an audit entry in the same transaction.
+      x-permission: issue:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 255 }
+                description: { type: string, maxLength: 20000 }
+                type: { $ref: "#/components/schemas/IssueType" }
+                priority: { $ref: "#/components/schemas/IssuePriority" }
+                storyPoints: { type: integer, minimum: 0, maximum: 100 }
+                statusId: { type: string, format: uuid, description: Defaults to the workflow's first status. }
+                assigneeId: { type: string, format: uuid, description: Must be a member of the workspace. }
+                sprintId: { type: string, format: uuid }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /w/{workspaceSlug}/issues/{issueId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/IssueId"
+    get:
+      tags: [Issues]
+      summary: Get an issue
+      x-permission: issue:read
+      responses:
+        "200":
+          description: Issue
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [Issues]
+      summary: Update fields (status and sprint use their own endpoints)
+      x-permission: issue:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, minLength: 1, maxLength: 255 }
+                description: { type: string, maxLength: 20000, nullable: true }
+                type: { $ref: "#/components/schemas/IssueType" }
+                priority: { $ref: "#/components/schemas/IssuePriority" }
+                storyPoints: { type: integer, minimum: 0, maximum: 100, nullable: true }
+                assigneeId: { type: string, format: uuid, nullable: true }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Issues]
+      summary: Delete an issue
+      x-permission: issue:delete
+      responses:
+        "204": { description: Deleted }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /w/{workspaceSlug}/issues/{issueId}/move:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/IssueId"
+    post:
+      tags: [Issues]
+      summary: Move an issue to a status and position (Kanban drag)
+      description: |
+        The move is validated against the project's workflow. A transition that is not allowed returns
+        **409 ILLEGAL_TRANSITION**. The position is given by the neighbouring issue ids; the server computes
+        the fractional-index rank. The audit entry is written in the same transaction.
+      x-permission: issue:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [statusId]
+              properties:
+                statusId: { type: string, format: uuid }
+                prevIssueId: { type: string, format: uuid, nullable: true }
+                nextIssueId: { type: string, format: uuid, nullable: true }
+      responses:
+        "200":
+          description: Moved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Transition not allowed by the workflow
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                error: { code: ILLEGAL_TRANSITION, message: "Moving from To Do to In Review is not allowed" }
+  /w/{workspaceSlug}/issues/{issueId}/sprint:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/IssueId"
+    post:
+      tags: [Issues]
+      summary: Put an issue in a sprint, or back in the backlog
+      x-permission: issue:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sprintId]
+              properties:
+                sprintId: { type: string, format: uuid, nullable: true, description: null moves the issue to the backlog }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /w/{workspaceSlug}/projects/{projectId}/sprints:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Sprints]
+      summary: List sprints
+      x-permission: sprint:read
+      parameters:
+        - name: state
+          in: query
+          schema: { $ref: "#/components/schemas/SprintState" }
+      responses:
+        "200":
+          description: List
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Sprint" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [Sprints]
+      summary: Create a sprint (state PLANNED)
+      x-permission: sprint:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+                goal: { type: string, maxLength: 1000 }
+                startDate: { type: string, format: date-time, nullable: true }
+                endDate: { type: string, format: date-time, nullable: true, description: Must be after startDate. }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sprint" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /w/{workspaceSlug}/sprints/{sprintId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/SprintId"
+    get:
+      tags: [Sprints]
+      summary: Get a sprint
+      x-permission: sprint:read
+      responses:
+        "200":
+          description: Sprint
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sprint" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [Sprints]
+      summary: Update name, goal or dates
+      x-permission: sprint:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+                goal: { type: string, maxLength: 1000, nullable: true }
+                startDate: { type: string, format: date-time, nullable: true }
+                endDate: { type: string, format: date-time, nullable: true }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sprint" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Sprints]
+      summary: Delete a planned sprint (its issues return to the backlog)
+      x-permission: sprint:write
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /w/{workspaceSlug}/sprints/{sprintId}/start:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/SprintId"
+    post:
+      tags: [Sprints]
+      summary: Start a sprint
+      description: Only one sprint per project can be ACTIVE (enforced by a partial unique index). Snapshots the committed scope.
+      x-permission: sprint:write
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                startDate: { type: string, format: date-time }
+                endDate: { type: string, format: date-time }
+      responses:
+        "200":
+          description: Started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sprint" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /w/{workspaceSlug}/sprints/{sprintId}/complete:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/SprintId"
+    post:
+      tags: [Sprints]
+      summary: Complete a sprint and carry open issues over
+      description: Open issues move to `moveOpenIssuesTo` (another sprint) or to the backlog when null. Queues the sprint report job.
+      x-permission: sprint:write
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                moveOpenIssuesTo: { type: string, format: uuid, nullable: true }
+      responses:
+        "200":
+          description: Completed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sprint" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /w/{workspaceSlug}/billing:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+    get:
+      tags: [Billing]
+      summary: Plan, subscription status and usage against the plan limits
+      x-permission: billing:read
+      responses:
+        "200":
+          description: Billing overview
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingOverview" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /w/{workspaceSlug}/billing/checkout:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+    post:
+      tags: [Billing]
+      summary: Start a Pro subscription checkout with the configured provider
+      description: With Razorpay (default) returns the subscription id and public key id for Razorpay Checkout. Only test keys are accepted. The Stripe provider is implemented and tested with fixtures but not used in the demo.
+      x-permission: billing:manage
+      responses:
+        "200":
+          description: Checkout details (shape depends on `BILLING_PROVIDER`)
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /w/{workspaceSlug}/billing/checkout/confirm:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+    post:
+      tags: [Billing]
+      summary: Verify the Razorpay payment signature after Checkout
+      x-permission: billing:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paymentId, subscriptionId, signature]
+              properties:
+                paymentId: { type: string, pattern: "^pay_[A-Za-z0-9]+$" }
+                subscriptionId: { type: string, pattern: "^sub_[A-Za-z0-9]+$" }
+                signature: { type: string, pattern: "^[0-9a-f]{64}$" }
+      responses:
+        "200":
+          description: Verified; the plan is applied once the provider reports the subscription
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingOverview" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /w/{workspaceSlug}/billing/cancel:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+    post:
+      tags: [Billing]
+      summary: Cancel at the end of the billing cycle
+      x-permission: billing:manage
+      responses:
+        "200":
+          description: Cancellation scheduled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingOverview" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /w/{workspaceSlug}/billing/portal:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+    post:
+      tags: [Billing]
+      summary: Stripe Customer Portal link (Stripe provider only)
+      description: Razorpay has no hosted portal, so this is not offered when `BILLING_PROVIDER=razorpay`.
+      x-permission: billing:manage
+      responses:
+        "200":
+          description: Portal URL
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: { type: string, format: uri }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /billing/webhook:
+    post:
+      tags: [Billing]
+      summary: Provider webhook (Razorpay or Stripe)
+      description: |
+        Not called by the frontend. The signature is verified over the **raw** request body and each event
+        id is applied once (`ProcessedBillingEvent`). Events not tied to an FS-04 subscription (the Razorpay
+        test account is shared with FS-03) are acknowledged with 200 and ignored.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200": { description: "Verified and handled, or ignored" }
+        "400": { description: Invalid signature }
+  /w/{workspaceSlug}/projects/{projectId}/boards:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Boards]
+      summary: List boards (x-permission board:read)
+      responses: { "200": { $ref: "#/components/responses/Summary" }, "404": { $ref: "#/components/responses/NotFound" } }
+    post:
+      tags: [Boards]
+      summary: Create a KANBAN or SCRUM board (x-permission board:write)
+      responses: { "201": { $ref: "#/components/responses/Summary" }, "403": { $ref: "#/components/responses/Forbidden" }, "404": { $ref: "#/components/responses/NotFound" } }
+  /w/{workspaceSlug}/boards/{boardId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - name: boardId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Boards]
+      summary: Board with columns and issues (x-permission board:read)
+      description: KANBAN shows every issue not in a completed sprint; SCRUM shows the active sprint.
+      responses: { "200": { $ref: "#/components/responses/Summary" }, "404": { $ref: "#/components/responses/NotFound" } }
+    patch:
+      tags: [Boards]
+      summary: Rename a board (x-permission board:write)
+      responses: { "200": { $ref: "#/components/responses/Summary" }, "404": { $ref: "#/components/responses/NotFound" } }
+    delete:
+      tags: [Boards]
+      summary: Delete a board (x-permission board:write)
+      responses: { "204": { description: Deleted }, "404": { $ref: "#/components/responses/NotFound" } }
+  /w/{workspaceSlug}/projects/{projectId}/workflow:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Workflows]
+      summary: Statuses and allowed transitions (x-permission project:read)
+      responses: { "200": { $ref: "#/components/responses/Summary" }, "404": { $ref: "#/components/responses/NotFound" } }
+  /w/{workspaceSlug}/projects/{projectId}/workflow/statuses:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      tags: [Workflows]
+      summary: Add a status (x-permission workflow:write, OWNER/ADMIN)
+      responses: { "201": { $ref: "#/components/responses/Summary" }, "403": { $ref: "#/components/responses/Forbidden" } }
+  /w/{workspaceSlug}/projects/{projectId}/workflow/statuses/reorder:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      tags: [Workflows]
+      summary: Reorder statuses (x-permission workflow:write)
+      responses: { "200": { $ref: "#/components/responses/Summary" }, "403": { $ref: "#/components/responses/Forbidden" } }
+  /w/{workspaceSlug}/projects/{projectId}/workflow/transitions:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/ProjectId"
+    patch:
+      tags: [Workflows]
+      summary: Replace the allowed transitions (x-permission workflow:write)
+      responses: { "200": { $ref: "#/components/responses/Summary" }, "403": { $ref: "#/components/responses/Forbidden" } }
+  /w/{workspaceSlug}/workflow-statuses/{statusId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - name: statusId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [Workflows]
+      summary: Rename or re-categorise a status (x-permission workflow:write)
+      responses: { "200": { $ref: "#/components/responses/Summary" }, "403": { $ref: "#/components/responses/Forbidden" } }
+    delete:
+      tags: [Workflows]
+      summary: Delete a status, moving its issues to a chosen status (x-permission workflow:write)
+      responses: { "204": { description: Deleted }, "403": { $ref: "#/components/responses/Forbidden" } }
+  /w/{workspaceSlug}/issues/{issueId}/comments:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/IssueId"
+    get:
+      tags: [Comments]
+      summary: Comments, newest first, paginated (x-permission comment:read)
+      responses: { "200": { $ref: "#/components/responses/Summary" }, "404": { $ref: "#/components/responses/NotFound" } }
+    post:
+      tags: [Comments]
+      summary: Add a comment (Markdown, sanitised on display; x-permission comment:write)
+      responses: { "201": { $ref: "#/components/responses/Summary" }, "403": { $ref: "#/components/responses/Forbidden" } }
+  /w/{workspaceSlug}/comments/{commentId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - name: commentId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [Comments]
+      summary: Edit a comment (author only, whatever the role; x-permission comment:write)
+      responses: { "200": { $ref: "#/components/responses/Summary" }, "403": { $ref: "#/components/responses/Forbidden" } }
+    delete:
+      tags: [Comments]
+      summary: Delete a comment (author, or OWNER/ADMIN; x-permission comment:write)
+      responses: { "204": { description: Deleted }, "403": { $ref: "#/components/responses/Forbidden" } }
+  /w/{workspaceSlug}/issues/{issueId}/attachments:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/IssueId"
+    get:
+      tags: [Attachments]
+      summary: List READY attachments (x-permission attachment:read)
+      responses: { "200": { $ref: "#/components/responses/Summary" } }
+    post:
+      tags: [Attachments]
+      summary: Register an upload and get a presigned S3 PUT URL (x-permission attachment:write)
+      description: 10 MB per-file limit. The object key is prefixed with the workspace id.
+      responses: { "201": { $ref: "#/components/responses/Summary" }, "403": { $ref: "#/components/responses/Forbidden" } }
+  /w/{workspaceSlug}/attachments/{attachmentId}/confirm:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/AttachmentId"
+    post:
+      tags: [Attachments]
+      summary: Confirm an upload after checking size and content (x-permission attachment:write)
+      responses: { "200": { $ref: "#/components/responses/Summary" } }
+  /w/{workspaceSlug}/attachments/{attachmentId}/content:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/AttachmentId"
+    put:
+      tags: [Attachments]
+      summary: Upload bytes (local storage driver only; x-permission attachment:write)
+      responses: { "200": { $ref: "#/components/responses/Summary" } }
+    get:
+      tags: [Attachments]
+      summary: Download bytes (local storage driver only; x-permission attachment:read)
+      responses: { "200": { description: File } }
+  /w/{workspaceSlug}/attachments/{attachmentId}/download:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/AttachmentId"
+    get:
+      tags: [Attachments]
+      summary: 60-second presigned download URL (x-permission attachment:read)
+      responses: { "200": { $ref: "#/components/responses/Summary" } }
+  /w/{workspaceSlug}/attachments/{attachmentId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/AttachmentId"
+    delete:
+      tags: [Attachments]
+      summary: Delete an attachment and its stored file (x-permission attachment:write)
+      responses: { "204": { description: Deleted } }
+  /w/{workspaceSlug}/notifications:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+    get:
+      tags: [Notifications]
+      summary: The caller's in-app notifications (x-permission workspace:read)
+      responses: { "200": { $ref: "#/components/responses/Summary" } }
+  /w/{workspaceSlug}/notifications/unread-count:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+    get:
+      tags: [Notifications]
+      summary: Unread count (x-permission workspace:read)
+      responses: { "200": { $ref: "#/components/responses/Summary" } }
+  /w/{workspaceSlug}/notifications/read-all:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+    post:
+      tags: [Notifications]
+      summary: Mark all read (x-permission workspace:read)
+      responses: { "200": { $ref: "#/components/responses/Summary" } }
+  /w/{workspaceSlug}/notifications/{notificationId}/read:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - name: notificationId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Notifications]
+      summary: Mark one read (x-permission workspace:read)
+      responses: { "200": { $ref: "#/components/responses/Summary" } }
+  /w/{workspaceSlug}/reports/sprints:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+    get:
+      tags: [Reports]
+      summary: Completed-sprint reports (x-permission report:read)
+      responses: { "200": { $ref: "#/components/responses/Summary" } }
+  /w/{workspaceSlug}/reports/sprints/{sprintId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/SprintId"
+    get:
+      tags: [Reports]
+      summary: One sprint report (x-permission report:read)
+      responses: { "200": { $ref: "#/components/responses/Summary" }, "404": { $ref: "#/components/responses/NotFound" } }
+  /w/{workspaceSlug}/reports/sprints/{sprintId}/csv:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/SprintId"
+    get:
+      tags: [Reports]
+      summary: Sprint report as CSV (cells starting with = + - @ are neutralised; x-permission report:read)
+      responses:
+        "200":
+          description: CSV file
+          content:
+            text/csv:
+              schema: { type: string }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /w/{workspaceSlug}/reports/weekly:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+    get:
+      tags: [Reports]
+      summary: Weekly workspace summaries (x-permission report:read)
+      responses: { "200": { $ref: "#/components/responses/Summary" } }
+  /w/{workspaceSlug}/webhooks:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+    get:
+      tags: [Webhooks]
+      summary: List webhook endpoints (x-permission webhook:manage)
+      responses: { "200": { $ref: "#/components/responses/Summary" }, "403": { $ref: "#/components/responses/Forbidden" } }
+    post:
+      tags: [Webhooks]
+      summary: Create an endpoint; the signing secret is shown once (x-permission webhook:manage)
+      description: The URL is checked against private, loopback, link-local and reserved addresses (SSRF guard) when saved and before every delivery. HTTPS is required in production.
+      responses: { "201": { $ref: "#/components/responses/Summary" }, "400": { $ref: "#/components/responses/ValidationError" }, "403": { $ref: "#/components/responses/Forbidden" } }
+  /w/{workspaceSlug}/webhooks/{webhookId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/WebhookId"
+    patch:
+      tags: [Webhooks]
+      summary: Update URL, events or enabled flag (x-permission webhook:manage)
+      responses: { "200": { $ref: "#/components/responses/Summary" } }
+    delete:
+      tags: [Webhooks]
+      summary: Delete an endpoint (x-permission webhook:manage)
+      responses: { "204": { description: Deleted } }
+  /w/{workspaceSlug}/webhooks/{webhookId}/rotate-secret:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/WebhookId"
+    post:
+      tags: [Webhooks]
+      summary: Generate a new signing secret (x-permission webhook:manage)
+      responses: { "200": { $ref: "#/components/responses/Summary" } }
+  /w/{workspaceSlug}/webhooks/{webhookId}/test:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/WebhookId"
+    post:
+      tags: [Webhooks]
+      summary: Send a test ping (x-permission webhook:manage)
+      responses: { "200": { $ref: "#/components/responses/Summary" } }
+  /w/{workspaceSlug}/webhooks/{webhookId}/deliveries:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+      - $ref: "#/components/parameters/WebhookId"
+    get:
+      tags: [Webhooks]
+      summary: Delivery log (status, attempts, response code, duration; x-permission webhook:manage)
+      responses: { "200": { $ref: "#/components/responses/Summary" } }
+  /w/{workspaceSlug}/audit-log:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceSlug"
+    get:
+      tags: [Audit]
+      summary: Audit entries with before/after JSON (x-permission audit:read, OWNER/ADMIN)
+      responses: { "200": { $ref: "#/components/responses/Summary" }, "403": { $ref: "#/components/responses/Forbidden" } }
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: fs04_session
+      description: JWT in an httpOnly cookie set by /auth/login or /auth/register. The cookie name is internal; browsers send it automatically.
+  parameters:
+    WorkspaceSlug:
+      name: workspaceSlug
+      in: path
+      required: true
+      schema: { type: string, example: acme-demo }
+    ProjectId:
+      name: projectId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IssueId:
+      name: issueId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    SprintId:
+      name: sprintId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    AttachmentId:
+      name: attachmentId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    WebhookId:
+      name: webhookId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Summary:
+      description: Success. The body is documented in the module's `*.schemas.ts` and service (summary-level entry).
+      content:
+        application/json:
+          schema: { type: object, additionalProperties: true }
+    ValidationError:
+      description: Body or query failed validation
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Request validation failed
+              details: [{ path: title, message: "Too small: expected string to have >=1 characters" }]
+    Unauthorized:
+      description: Not signed in
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Signed in and a member, but the role lacks the permission
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Not found, or it belongs to a workspace the caller is not a member of (the two are indistinguishable by design)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: A rule was violated (duplicate value, illegal state)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: Too many attempts (20 per 15 minutes per client on auth routes)
+    PlanLimit:
+      description: The workspace's plan limit is reached
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            error: { code: PLAN_LIMIT_REACHED, message: "The Free plan allows 2 projects. Upgrade to add more." }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: NOT_FOUND }
+            message: { type: string }
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  path: { type: string }
+                  message: { type: string }
+    Role:
+      type: string
+      enum: [OWNER, ADMIN, MEMBER, VIEWER]
+    IssueType:
+      type: string
+      enum: [STORY, TASK, BUG, EPIC]
+      default: TASK
+    IssuePriority:
+      type: string
+      enum: [LOWEST, LOW, MEDIUM, HIGH, HIGHEST]
+      default: MEDIUM
+    SprintState:
+      type: string
+      enum: [PLANNED, ACTIVE, COMPLETED]
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        name: { type: string }
+    Profile:
+      allOf:
+        - $ref: "#/components/schemas/User"
+        - type: object
+          properties:
+            memberships:
+              type: array
+              items:
+                type: object
+                properties:
+                  role: { $ref: "#/components/schemas/Role" }
+                  workspace: { $ref: "#/components/schemas/Workspace" }
+    Workspace:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        slug: { type: string }
+    WorkspaceMembership:
+      type: object
+      properties:
+        role: { $ref: "#/components/schemas/Role" }
+        workspace: { $ref: "#/components/schemas/Workspace" }
+    Project:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string, example: WEB }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Issue:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string, example: WEB-42 }
+        number: { type: integer, description: Present on the single-issue response. }
+        projectId: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string, nullable: true }
+        type: { $ref: "#/components/schemas/IssueType" }
+        priority: { $ref: "#/components/schemas/IssuePriority" }
+        storyPoints: { type: integer, nullable: true }
+        statusId: { type: string, format: uuid }
+        rank: { type: string, description: Fractional-index key; compared byte-wise. }
+        sprintId: { type: string, format: uuid, nullable: true }
+        assignee:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        reporter:
+          type: object
+          description: Present on the single-issue response.
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        status:
+          type: object
+          description: Present on the single-issue response.
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            category: { type: string, enum: [TODO, IN_PROGRESS, DONE] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Sprint:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        projectId: { type: string, format: uuid }
+        name: { type: string }
+        goal: { type: string, nullable: true }
+        state: { $ref: "#/components/schemas/SprintState" }
+        startDate: { type: string, format: date-time, nullable: true }
+        endDate: { type: string, format: date-time, nullable: true }
+        startedAt: { type: string, format: date-time, nullable: true }
+        completedAt: { type: string, format: date-time, nullable: true }
+        committedPoints: { type: integer, nullable: true }
+        committedIssueCount: { type: integer, nullable: true }
+    Usage:
+      type: object
+      properties:
+        current: { type: integer }
+        limit: { type: integer, nullable: true, description: null means unlimited }
+        overLimit: { type: boolean }
+        atLimit: { type: boolean }
+    BillingOverview:
+      type: object
+      properties:
+        provider: { type: string, enum: [razorpay, stripe] }
+        plan: { type: string, enum: [FREE, PRO] }
+        status:
+          type: string
+          nullable: true
+          description: Subscription status once the provider has reported on it, else null.
+        currentPeriodEnd: { type: string, format: date-time, nullable: true }
+        cancelAtPeriodEnd: { type: boolean }
+        billingConfigured: { type: boolean }
+        canOpenPortal: { type: boolean }
+        canCancel: { type: boolean }
+        usage:
+          type: object
+          properties:
+            projects: { $ref: "#/components/schemas/Usage" }
+            members: { $ref: "#/components/schemas/Usage" }
+        plans:
+          type: array
+          items: { type: object, additionalProperties: true }

@@ -58,9 +58,9 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 | Live classes (brief milestone 5): `LiveSession` (SCHEDULED → LIVE → ENDED), LiveKit tokens per role, room page with video grid and built-in chat, schedule/start/end for instructors, upcoming/live list for enrolled students | Completed and tested (13 server tests, 16 client tests; production scripted check 38/38; manual two-window test in production: video, chat, join/leave notices and end class all worked, 2026-11-27) |
 | Revenue dashboard (Chart.js): instructor (own courses) and admin (platform totals) from SQL aggregations | Completed and tested locally (5 server tests, 4 client tests); production check: 39/39 scripted checks (2026-11-27); dashboard webhook and a real Checkout purchase confirmed (2026-11-27) |
 | Production API image (multi-stage, non-root, healthcheck, `prisma migrate deploy` on start, FFmpeg installed for the transcoding worker) + `docker-compose.prod.yml` | Completed and tested |
-| Client production config: `VITE_API_BASE_URL`, `vercel.json` (`/api/*` rewrite + SPA fallback) | Partially implemented (backend host in `vercel.json` is a placeholder until the API is deployed) |
+| Client production config: `VITE_API_BASE_URL`, `vercel.json` (`/api/*` rewrite + SPA fallback) | Completed and tested (the rewrite points at the deployed API host and every production check goes through it) |
 | GitHub Actions (test + deploy) | Completed and tested (2026-11-27), see the 2026-11-27 CI/CD entry in the Log |
-| FS-03 README (setup, architecture, deviations), OpenAPI, diagrams | Planned |
+| FS-03 README (setup, architecture, deviations), OpenAPI, diagrams | Completed and tested (2026-11-27), see the 2026-11-27 documentation entry in the Log |
 
 ### P2 — extras if time remains
 
@@ -72,7 +72,7 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 
 ---
 
-## Decisions and deviations (to be copied into FS-03/README.md)
+## Decisions and deviations (copied into FS-03/README.md)
 
 - **Extra VideoAsset status `AWAITING_UPLOAD`.** The brief lists UPLOADED / PROCESSING / READY / FAILED. The upload is two-step (register, then send bytes) so the P1 presigned-S3 flow fits without API changes; that needs a state for "registered, no file yet".
 - **Course status `REJECTED`** added to DRAFT → PENDING_REVIEW → PUBLISHED, with a required reason.
@@ -506,3 +506,12 @@ Branch `feat/fs03-payments-certificates`. Migration `20261127052130_payments_cer
 - **Proof:** PR run (tests and builds, deploy skipped): https://github.com/jinxbuilds/nexvia-internship/actions/runs/45957390729. Merge of PR 1 into `main` (`fd6ef13`, merge commit); run attempt 2 after the credential fix: https://github.com/jinxbuilds/nexvia-internship/actions/runs/45958005067. The first attempt tested and pushed the image, then failed at Azure login (see above).
 - **Result:** `ca-fs03-api` and `job-fs03-transcode` run `fd6ef135a76f334b24e54ae2fad345516e6823b7`; the image tag exists in ghcr; `/api/health` returns 200 after the deploy.
 - **Status:** **Completed and tested.**
+
+### 2026-11-27 — Submission documentation
+
+- **Added:** `FS-03/README.md` (overview, feature table with these status labels, architecture and ER diagrams in Mermaid, stack and deviations, local setup, environment variable names, API overview, testing, performance numbers from this log, deployment, CI/CD with OIDC, role scoping and the run links above, known limitations); `FS-03/docs/openapi.yaml`; `FS-03/docs/test-results.md`; `FS-03/docs/presentation.md`; `FS-03/screenshots/`. At the repository root: `README.md` (index of both projects), `docs/reflection-template.md` (prompts only) and `tools/screenshots/` (capture script).
+- **Checks:** all four test suites, typecheck and build re-run on 2026-11-27 (counts in `FS-03/docs/test-results.md`); both OpenAPI files pass `redocly lint` (valid, warnings only: missing operationIds and some 4XX responses); the Mermaid diagrams in both READMEs were parsed and rendered with Mermaid 11 in Edge.
+- **OpenAPI scope:** full request and response schemas for the main resources, summary level (path, method, permission, common responses) for the rest, as stated at the top of the file.
+- **Screenshots:** captured by `tools/screenshots/capture.mjs` against the **local** dev servers with the seeded demo data (not the production site), signed in through the real login form; the password is read from the git-ignored env file and never written down. The seed has no sales or reports, so those pages (revenue dashboard, sprint reports) were left out rather than shown empty. Production screenshots can be taken with `--production`.
+- **Not done:** the reflection is left to the intern; the submission "Notes for Reviewer" text is kept out of the repository because it names demo accounts next to a password that is added by hand.
+- **Status:** **Completed and tested** (documentation; claims checked against this log).

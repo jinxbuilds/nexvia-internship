@@ -53,9 +53,9 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 | Background jobs: in-app notifications (assigned, comment, @mention, sprint started/completed; bell), sprint reports + CSV, weekly summary (Mondays 00:00 UTC), hourly maintenance — BullMQ + transactional outbox | Completed and tested (in production since 2026-11-24) |
 | Billing in test mode + plan limits (Free: 2 projects, 5 members; Pro ₹999/month: unlimited projects, 50 members) — Razorpay (demo provider), Stripe kept but not demoed | Completed and tested (Razorpay, in production since 2026-11-27); Stripe: implemented and tested with fixtures, not demoed |
 | Production API image (multi-stage, non-root, healthcheck, `prisma migrate deploy` on start) + `docker-compose.prod.yml` | Completed and tested |
-| Client production config: `VITE_API_BASE_URL`, `vercel.json` (`/api/*` rewrite + SPA fallback) | Partially implemented (backend host in `vercel.json` is a placeholder until the API is deployed) |
+| Client production config: `VITE_API_BASE_URL`, `vercel.json` (`/api/*` rewrite + SPA fallback) | Completed and tested (the rewrite points at the deployed API host and every production check goes through it) |
 | GitHub Actions (test + deploy) | Completed and tested (2026-11-27), see the 2026-11-27 CI/CD entry in the Log |
-| FS-04 README (setup, architecture, deviations), OpenAPI, diagrams | Planned |
+| FS-04 README (setup, architecture, deviations), OpenAPI, diagrams | Completed and tested (2026-11-27), see the 2026-11-27 documentation entry in the Log |
 
 ### P2 — extras if time remains
 
@@ -67,7 +67,7 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 
 ---
 
-## Deviations from the brief (to be repeated in FS-04/README.md)
+## Deviations from the brief (repeated in FS-04/README.md)
 
 1. **Backend framework:** the brief's tool list says Node.js/Express/Prisma, but milestones 2 and 5 mention Django REST Framework and Celery. We use **Node.js + Express + Prisma**. "Permissions per role" is an Express RBAC middleware; Celery's role will be filled by **BullMQ + Redis**. Reason: one language across both projects, and Celery has no official Windows support.
 2. **Members in P0:** owners and admins add *already registered* users by email. The invitation flow (Invitation model, email link) is P1.
@@ -582,3 +582,12 @@ FS-03 and FS-04 share one Razorpay test account, so the FS-04 webhook also recei
 - **Proof:** PR run (tests and builds, deploy skipped): https://github.com/jinxbuilds/nexvia-internship/actions/runs/45957390571. Merge of PR 1 into `main` (`fd6ef13`, merge commit); run attempt 2 after the credential fix: https://github.com/jinxbuilds/nexvia-internship/actions/runs/45958005038. The first attempt tested and pushed the image, then failed at Azure login (see above).
 - **Result:** `ca-fs04-api` run `fd6ef135a76f334b24e54ae2fad345516e6823b7`; the image tag exists in ghcr; `/api/health` returns 200 after the deploy.
 - **Status:** **Completed and tested.**
+
+### 2026-11-27 — Submission documentation
+
+- **Added:** `FS-04/README.md` (overview, feature table with these status labels, architecture and ER diagrams in Mermaid, stack and deviations, local setup, environment variable names, API overview, testing, performance numbers from this log, deployment, CI/CD with OIDC, role scoping and the run links above, known limitations); `FS-04/docs/openapi.yaml`; `FS-04/docs/test-results.md`; `FS-04/docs/presentation.md`; `FS-04/screenshots/`. At the repository root: `README.md` (index of both projects), `docs/reflection-template.md` (prompts only) and `tools/screenshots/` (capture script).
+- **Checks:** all four test suites, typecheck and build re-run on 2026-11-27 (counts in `FS-04/docs/test-results.md`); both OpenAPI files pass `redocly lint` (valid, warnings only: missing operationIds and some 4XX responses); the Mermaid diagrams in both READMEs were parsed and rendered with Mermaid 11 in Edge.
+- **OpenAPI scope:** full request and response schemas for the main resources, summary level (path, method, permission, common responses) for the rest, as stated at the top of the file.
+- **Screenshots:** captured by `tools/screenshots/capture.mjs` against the **local** dev servers with the seeded demo data (not the production site), signed in through the real login form; the password is read from the git-ignored env file and never written down. The seed has no sales or reports, so those pages (revenue dashboard, sprint reports) were left out rather than shown empty. Production screenshots can be taken with `--production`.
+- **Not done:** the reflection is left to the intern; the submission "Notes for Reviewer" text is kept out of the repository because it names demo accounts next to a password that is added by hand.
+- **Status:** **Completed and tested** (documentation; claims checked against this log).
