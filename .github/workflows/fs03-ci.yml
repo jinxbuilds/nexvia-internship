@@ -10,8 +10,7 @@ on:
     paths:
       - "FS-03/**"
       - ".github/workflows/fs03-ci.yml"
-    paths-ignore:
-      - "FS-03/**/*.md"
+      - "!FS-03/**/*.md"
 
 concurrency:
   group: fs03-${{ github.ref }}
