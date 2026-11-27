@@ -59,7 +59,7 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 | Revenue dashboard (Chart.js): instructor (own courses) and admin (platform totals) from SQL aggregations | Completed and tested locally (5 server tests, 4 client tests); production check: 39/39 scripted checks (2026-11-27); dashboard webhook and a real Checkout purchase confirmed (2026-11-27) |
 | Production API image (multi-stage, non-root, healthcheck, `prisma migrate deploy` on start, FFmpeg installed for the transcoding worker) + `docker-compose.prod.yml` | Completed and tested |
 | Client production config: `VITE_API_BASE_URL`, `vercel.json` (`/api/*` rewrite + SPA fallback) | Partially implemented (backend host in `vercel.json` is a placeholder until the API is deployed) |
-| GitHub Actions (test + deploy) | Planned |
+| GitHub Actions (test + deploy) | Completed and tested (2026-11-27), see the 2026-11-27 CI/CD entry in the Log |
 | FS-03 README (setup, architecture, deviations), OpenAPI, diagrams | Planned |
 
 ### P2 — extras if time remains
@@ -493,3 +493,16 @@ Branch `feat/fs03-payments-certificates`. Migration `20261127052130_payments_cer
 - **Left behind by the live class checks (production):** the temporary courses "Live check … (temporary test)" and "Live demo … (temporary test)", their test accounts (`@example.test`), and one session stuck LIVE from the first failed check (its test instructor's password was random). They show in the platform figures only as free courses with no payments.
 - **HLS browser check skipped (by decision).** Quality switching in production is marked: *verified via signed playlists/segments; not checked visually in a browser.* Local Chromium testing (ABR and manual switch) is unchanged.
 - **Course "Transcode check (temporary)" deleted** from production (draft, 0 enrollments, owner a seeded instructor): `DELETE /api/instructor/courses/:id` → 204, then 404; no course with that title remains in the database. S3: its 24 objects (the original upload and 23 HLS files under one `videos/…` folder) all answered 200 to a HEAD before the delete and 403 after (S3 answers 403 for a missing key when the caller cannot list the bucket, so this is the expected "gone" signal; a bucket listing was not possible with the app's credentials). The transcode job image was not touched.
+
+### 2026-11-27 — CI/CD: GitHub Actions test, build, push and deploy
+
+- **Workflow:** `.github/workflows/fs03-ci.yml`, path-filtered to `FS-03/**`. Pull requests and pushes: `npm ci`, typecheck, server tests (Postgres 16 + Redis 7 service containers, FFmpeg installed), client tests, builds. Push to `main` after both pass: build the server image, push `ghcr.io/jinxbuilds/nexvia-fs03-api:<commit sha>` with `GITHUB_TOKEN`, `az containerapp update` on `ca-fs03-api` and `az containerapp job update` on `job-fs03-transcode`, then poll `/api/health`. Concurrency groups per project; the deploy group never cancels a running deploy. Vercel still deploys the frontend.
+- **Azure login:** OIDC, no stored passwords. User-assigned managed identity `id-gh-deploy` (`rg-nexvia`) with one federated credential for this repo's `main` branch. Custom role `Nexvia Container App Deployer` (containerApps read/write, revisions read, jobs read/write, `managedEnvironments/join/action`; no `listSecrets`), assigned only on `ca-fs04-api`, `ca-fs03-api` and `job-fs03-transcode`. Repo secrets: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`. The identity and its role are shared by both projects' workflows.
+- **ghcr:** the packages were first pushed by hand and were not linked to a repository, so `GITHUB_TOKEN` could not push. Fixed by giving `nexvia-internship` Write under each package's "Manage Actions access"; verified with `gh api user/packages/container/<package>`.
+- **Problems found and fixed:**
+  - First PR runs never started: `paths` and `paths-ignore` cannot be used on the same event. Fixed in `1d404d0` with a negated pattern in `paths` (documentation changes do not redeploy).
+  - First `main` runs failed at Azure login (`AADSTS700213`): GitHub presents the subject with the owner and repository ids (`repo:jinxbuilds@<id>/nexvia-internship@<id>:ref:refs/heads/main`), not the plain form. The credential subject was updated to that value and the failed jobs re-run. The ids are stable across repository renames.
+  - `listSecrets` was not needed by `az containerapp update`; the role was not widened.
+- **Proof:** PR run (tests and builds, deploy skipped): https://github.com/jinxbuilds/nexvia-internship/actions/runs/45957390729. Merge of PR 1 into `main` (`fd6ef13`, merge commit); run attempt 2 after the credential fix: https://github.com/jinxbuilds/nexvia-internship/actions/runs/45958005067. The first attempt tested and pushed the image, then failed at Azure login (see above).
+- **Result:** `ca-fs03-api` and `job-fs03-transcode` run `fd6ef135a76f334b24e54ae2fad345516e6823b7`; the image tag exists in ghcr; `/api/health` returns 200 after the deploy.
+- **Status:** **Completed and tested.**
