@@ -85,6 +85,12 @@ async function renderPlayer(lesson: LessonContent) {
   const video = screen.getByTestId("lesson-video") as HTMLVideoElement;
   // hls.js is imported on demand before the mode is chosen.
   await waitFor(() => expect(video).not.toHaveAttribute("data-playback", "loading"));
+  // In HLS mode the player creates the hls.js instance in an effect that runs after the mode
+  // is rendered. attachMedia is its last call, after every event handler is registered, so
+  // wait for it before a test reads the instance or emits events on it.
+  if (video.getAttribute("data-playback") === "hls") {
+    await waitFor(() => expect(fake.FakeHls.last?.attached).toBe(video));
+  }
   return video;
 }
 
