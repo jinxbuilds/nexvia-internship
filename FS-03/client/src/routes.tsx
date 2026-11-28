@@ -1,4 +1,6 @@
 import type { RouteObject } from "react-router";
+import { AdminCoursesPage } from "./admin/AdminCoursesPage";
+import { AdminPayoutsPage } from "./admin/AdminPayoutsPage";
 import { ReviewCoursePage } from "./admin/ReviewCoursePage";
 import { ReviewQueuePage } from "./admin/ReviewQueuePage";
 import { AuthProvider } from "./auth/AuthProvider";
@@ -67,6 +69,8 @@ export const routes: RouteObject[] = [
         element: <RequireRole roles={["ADMIN"]} />,
         children: [
           { path: "admin/revenue", element: <RevenuePage scope="platform" /> },
+          { path: "admin/courses", element: <AdminCoursesPage /> },
+          { path: "admin/payouts", element: <AdminPayoutsPage /> },
           { path: "admin/review", element: <ReviewQueuePage /> },
           { path: "admin/review/:courseId", element: <ReviewCoursePage /> },
         ],

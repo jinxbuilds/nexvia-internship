@@ -32,6 +32,7 @@ function report(overrides: Partial<RevenueReport> = {}): RevenueReport {
     currency: "inr",
     scope: "instructor",
     totals: { sales: 2, grossCents: 99800, platformFeeCents: 19960, instructorShareCents: 79840, enrollments: 4, completed: 1, completionRate: 25 },
+    payouts: { earnedCents: 79840, pendingCents: 39920, heldCents: 20000, paidCents: 19920 },
     byMonth: months,
     byCourse: [
       { courseId: "c-1", title: "Intro to TypeScript", sales: 2, grossCents: 99800, platformFeeCents: 19960, instructorShareCents: 79840, enrollments: 3, completed: 1, completionRate: 33.3 },
@@ -44,11 +45,17 @@ function report(overrides: Partial<RevenueReport> = {}): RevenueReport {
 describe("instructor revenue dashboard", () => {
   it("shows the figures from the API and feeds them to the charts", async () => {
     signedInAs(makeUser("INSTRUCTOR"));
-    server.use(http.get("/api/instructor/revenue", () => HttpResponse.json(report())));
+    server.use(
+      http.get("/api/instructor/revenue", () => HttpResponse.json(report())),
+      http.get("/api/instructor/payouts", () => HttpResponse.json({ totals: report().payouts, data: [] })),
+    );
     renderApp("/teach/revenue");
 
     expect(await screen.findByRole("heading", { name: "Revenue" })).toBeInTheDocument();
-    expect(tile("Your revenue")).toHaveTextContent("₹798.40");
+    expect(tile("Earned")).toHaveTextContent("₹798.40");
+    expect(tile("Pending")).toHaveTextContent("₹399.20");
+    expect(tile("On hold")).toHaveTextContent("₹200.00");
+    expect(tile("Paid out")).toHaveTextContent("₹199.20");
     expect(tile("Gross sales")).toHaveTextContent("₹998.00");
     expect(tile("Platform fee (20 %)")).toHaveTextContent("₹199.60");
     expect(tile("Enrollments")).toHaveTextContent("4");
@@ -68,7 +75,10 @@ describe("instructor revenue dashboard", () => {
 
   it("says so when there are no published courses", async () => {
     signedInAs(makeUser("INSTRUCTOR"));
-    server.use(http.get("/api/instructor/revenue", () => HttpResponse.json(report({ byCourse: [] }))));
+    server.use(
+      http.get("/api/instructor/revenue", () => HttpResponse.json(report({ byCourse: [] }))),
+      http.get("/api/instructor/payouts", () => HttpResponse.json({ totals: report().payouts, data: [] })),
+    );
     renderApp("/teach/revenue");
     expect(await screen.findByText("No published courses yet")).toBeInTheDocument();
   });
@@ -87,7 +97,11 @@ describe("admin platform revenue", () => {
     renderApp("/admin/revenue");
 
     expect(await screen.findByRole("heading", { name: "Platform revenue" })).toBeInTheDocument();
-    expect(tile("Paid to instructors")).toHaveTextContent("₹798.40");
+    expect(tile("Instructor share (earned)")).toHaveTextContent("₹798.40");
+    expect(tile("Payouts owed")).toHaveTextContent("₹399.20");
+    expect(tile("Payouts on hold")).toHaveTextContent("₹200.00");
+    expect(tile("Paid out")).toHaveTextContent("₹199.20");
+    expect(screen.queryByText("Paid to instructors")).not.toBeInTheDocument();
     expect(tile("Platform fee (20 %)")).toHaveTextContent("₹199.60");
     expect(screen.getByTestId("chart-Gross sales")).toBeInTheDocument();
   });

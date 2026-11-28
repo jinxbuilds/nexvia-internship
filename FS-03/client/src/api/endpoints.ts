@@ -7,6 +7,11 @@ import type {
   CheckoutStart,
   RazorpayPaymentResult,
   RevenueReport,
+  AdminCourseRow,
+  AdminPayoutRow,
+  InstructorPayoutTotals,
+  PayoutRow,
+  PayoutTotals,
   Category,
   CompleteResult,
   CourseDetail,
@@ -85,6 +90,8 @@ export const certificates = {
 export const revenue = {
   instructor: () => api<RevenueReport>("/api/instructor/revenue"),
   platform: () => api<RevenueReport>("/api/admin/revenue"),
+  /** The instructor's own payout history (read-only). */
+  payouts: () => api<{ totals: PayoutTotals; data: PayoutRow[] }>("/api/instructor/payouts"),
 };
 
 // --- Learning ---
@@ -179,4 +186,15 @@ export const admin = {
   approve: (courseId: string) => api<unknown>(`/api/admin/courses/${courseId}/approve`, { method: "POST" }),
   reject: (courseId: string, reason: string) =>
     api<unknown>(`/api/admin/courses/${courseId}/reject`, { method: "POST", body: { reason } }),
+  payouts: () =>
+    api<{ totals: PayoutTotals; instructors: InstructorPayoutTotals[]; data: AdminPayoutRow[] }>("/api/admin/payouts"),
+  holdPayout: (id: string, note?: string) => api<unknown>(`/api/admin/payouts/${id}/hold`, { method: "POST", body: { note } }),
+  releasePayout: (id: string) => api<unknown>(`/api/admin/payouts/${id}/release`, { method: "POST", body: {} }),
+  payPayout: (id: string, body: { reference: string; note?: string }) =>
+    api<unknown>(`/api/admin/payouts/${id}/pay`, { method: "POST", body }),
+  courses: (search: string) =>
+    api<{ data: AdminCourseRow[] }>(`/api/admin/manage/courses${search ? `?search=${encodeURIComponent(search)}` : ""}`).then((r) => r.data),
+  editCourse: (id: string, body: { title?: string; description?: string; category?: string; priceCents?: number }) =>
+    api<unknown>(`/api/admin/manage/courses/${id}`, { method: "PATCH", body }),
+  deleteCourse: (id: string) => api<{ result: "deleted" | "archived" }>(`/api/admin/manage/courses/${id}`, { method: "DELETE" }),
 };

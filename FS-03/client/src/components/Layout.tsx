@@ -18,7 +18,9 @@ const navByRole: Record<Role | "GUEST", { to: string; label: string }[]> = {
   ADMIN: [
     { to: "/", label: "Courses" },
     { to: "/admin/review", label: "Review queue" },
-    { to: "/admin/revenue", label: "Revenue" },
+    { to: "/admin/courses", label: "Courses admin" },
+    { to: "/admin/revenue", label: "Platform revenue" },
+    { to: "/admin/payouts", label: "Payouts" },
   ],
 };
 

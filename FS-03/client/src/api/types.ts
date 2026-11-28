@@ -317,8 +317,61 @@ export interface RevenueReport {
     completed: number;
     completionRate: number;
   };
+  payouts: PayoutTotals;
   byMonth: RevenueMonth[];
   byCourse: RevenueCourse[];
+}
+
+// --- Payouts (a ledger of manual payouts; no money moves through the app) ---
+
+export type PayoutStatus = "PENDING" | "HELD" | "PAID";
+
+export interface PayoutTotals {
+  earnedCents: number;
+  pendingCents: number;
+  heldCents: number;
+  paidCents: number;
+}
+
+export interface PayoutRow {
+  id: string;
+  amountCents: number;
+  status: PayoutStatus;
+  reference: string | null;
+  note: string | null;
+  paidAt: string | null;
+  soldAt: string | null;
+  updatedAt: string;
+  course: { id: string; title: string };
+  student: string;
+}
+
+export interface AdminPayoutRow extends PayoutRow {
+  instructor: { id: string; name: string; email: string } | null;
+  updatedBy: string | null;
+}
+
+export interface InstructorPayoutTotals extends PayoutTotals {
+  instructorId: string;
+  name: string;
+  email: string;
+}
+
+export interface AdminCourseRow {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  category: string;
+  priceCents: number;
+  currency: string;
+  status: CourseStatus;
+  archivedAt: string | null;
+  updatedAt: string;
+  instructor: { id: string; name: string; email: string };
+  enrollmentCount: number;
+  paymentCount: number;
+  deletable: boolean;
 }
 
 // --- Certificates ---
