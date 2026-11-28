@@ -7,7 +7,7 @@ info:
 
     **Coverage.** Full request and response schemas are given for auth, the public catalog, instructor
     courses and lessons, enrollment, payments and live sessions. Quizzes, video upload and processing,
-    progress, certificates, admin review and revenue are documented at summary level (path, method, access
+    progress, certificates, admin review and course management, payouts and revenue are documented at summary level (path, method, access
     rule, main responses); exact bodies are in `server/src/modules/<module>/*.schemas.ts`.
 
     **Roles** are STUDENT, INSTRUCTOR and ADMIN. The role is re-read from the database on each request.
@@ -37,6 +37,7 @@ tags:
   - name: Live
   - name: Admin
   - name: Revenue
+  - name: Payouts
   - name: Health
 security:
   - sessionCookie: []
@@ -1013,6 +1014,84 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Summary" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/manage/courses:
+    get:
+      tags: [Admin]
+      summary: Every course in any status, with instructor, enrollment and payment counts (admins only)
+      parameters:
+        - { name: search, in: query, schema: { type: string, maxLength: 120 }, description: Title search }
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/manage/courses/{courseId}:
+    parameters:
+      - $ref: "#/components/parameters/CourseId"
+    patch:
+      tags: [Admin]
+      summary: Edit title, description, price or category of any course, published included (audited)
+      description: Payments keep their own amounts, so a price change applies to future purchases only.
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Admin]
+      summary: Delete a course without enrollments or payments, otherwise archive it (audited)
+      description: An archived course is hidden from the catalog and checkout; enrolled students keep access.
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/payouts:
+    get:
+      tags: [Payouts]
+      summary: Payout ledger with totals and a per-instructor table (admins only)
+      description: A record of payouts made outside the app (bank transfer, UPI). No money moves through the API.
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [PENDING, HELD, PAID] } }
+        - { name: instructorId, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/payouts/{payoutId}/hold:
+    parameters:
+      - $ref: "#/components/parameters/PayoutId"
+    post:
+      tags: [Payouts]
+      summary: Put a PENDING payout on hold, with an optional note
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /admin/payouts/{payoutId}/release:
+    parameters:
+      - $ref: "#/components/parameters/PayoutId"
+    post:
+      tags: [Payouts]
+      summary: Release a HELD payout back to PENDING
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /admin/payouts/{payoutId}/pay:
+    parameters:
+      - $ref: "#/components/parameters/PayoutId"
+    post:
+      tags: [Payouts]
+      summary: Record that a payout was made outside the app (reference required); PAID is final
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /instructor/payouts:
+    get:
+      tags: [Payouts]
+      summary: The instructor's own payouts and totals (earned, pending, on hold, paid out; read-only)
+      responses:
+        "200": { $ref: "#/components/responses/Summary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /admin/revenue:
     get:
       tags: [Revenue]
@@ -1040,6 +1119,11 @@ components:
       schema: { type: string, format: uuid }
     AssetId:
       name: assetId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    PayoutId:
+      name: payoutId
       in: path
       required: true
       schema: { type: string, format: uuid }

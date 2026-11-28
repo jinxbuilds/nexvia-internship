@@ -1,8 +1,8 @@
 # FS-04 — Test results
 
-Two kinds of evidence, kept apart: **re-run on 2026-11-27** (automated suites run again for this document) and **recorded in the log** (scripted production checks, with the date they were run). Status labels follow [DEVELOPMENT_LOG.md](../DEVELOPMENT_LOG.md).
+Two kinds of evidence, kept apart: **re-run on 2026-11-28** (automated suites run again for this document) and **recorded in the log** (scripted production checks, with the date they were run). Status labels follow [DEVELOPMENT_LOG.md](../DEVELOPMENT_LOG.md).
 
-## Automated suites (re-run 2026-11-27, local)
+## Automated suites (re-run 2026-11-28, local)
 
 | Package | Command | Result |
 |---|---|---|

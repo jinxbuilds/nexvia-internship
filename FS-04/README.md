@@ -368,7 +368,7 @@ cd FS-04/server ; npm test         # needs `docker compose up -d` (real Postgres
 cd FS-04/client ; npm test
 ```
 
-Latest run (2026-11-27, local): **server 213 passed in 18 files; client 68 passed in 10 files**; typecheck and build clean. Per-file breakdown, and the production checks recorded in the log, are in [docs/test-results.md](docs/test-results.md). The same suites run in CI on every pull request.
+Latest run (2026-11-28, local): **server 213 passed in 18 files; client 68 passed in 10 files**; typecheck and build clean. Per-file breakdown, and the production checks recorded in the log, are in [docs/test-results.md](docs/test-results.md). The same suites run in CI on every pull request.
 
 What the security-relevant suites prove:
 

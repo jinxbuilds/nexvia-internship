@@ -4,7 +4,7 @@ Two independent full-stack projects built for the Nexvia internship (brief: [doc
 
 | | FS-04 — Multi-Tenant SaaS Project Management | FS-03 — Learning Management System with Live Classes |
 |---|---|---|
-| What it is | Workspaces with roles, Kanban boards and sprints, audit log, webhooks, notifications, billing with plan limits | Courses with video (adaptive HLS), quizzes, payments, certificates, live classes with chat, revenue dashboards |
+| What it is | Workspaces with roles, Kanban boards and sprints, audit log, webhooks, notifications, billing with plan limits | Courses with video (adaptive HLS), quizzes, payments, certificates, live classes with chat, revenue dashboards, admin course management and a manual payout ledger |
 | Live app | https://nexvia-fs04-jinx.vercel.app | https://nexvia-fs03.vercel.app |
 | API health | [`/api/health`](https://ca-fs04-api.salmonsea-d02a89f1.southeastasia.azurecontainerapps.io/api/health) | [`/api/health`](https://ca-fs03-api.salmonsea-d02a89f1.southeastasia.azurecontainerapps.io/api/health) |
 | README | [FS-04/README.md](FS-04/README.md) | [FS-03/README.md](FS-03/README.md) |
@@ -13,7 +13,7 @@ Two independent full-stack projects built for the Nexvia internship (brief: [doc
 | Test results | [test-results.md](FS-04/docs/test-results.md) | [test-results.md](FS-03/docs/test-results.md) |
 | Presentation outline | [presentation.md](FS-04/docs/presentation.md) | [presentation.md](FS-03/docs/presentation.md) |
 | Screenshots | [FS-04/screenshots](FS-04/screenshots) | [FS-03/screenshots](FS-03/screenshots) |
-| Tests (latest run, 2026-11-27) | server 213, client 68 | server 166, client 88 |
+| Tests (latest run, 2026-11-28) | server 213, client 68 | server 177, client 91 |
 
 The frontends are on Vercel, the APIs and workers on Azure Container Apps (southeastasia), Postgres on Neon, files and video on AWS (S3 in Sydney, CloudFront), live classes on LiveKit Cloud, and payments on Razorpay in **test mode**. Demo accounts are in the submission notes; no passwords are stored in this repository.
 

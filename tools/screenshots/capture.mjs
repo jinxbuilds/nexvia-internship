@@ -119,27 +119,31 @@ async function captureFs03(browser) {
   // A seeded student, with enrollments and progress.
   await withUser(browser, baseUrl, "ali.nolan.10@demo.test", password, async (page) => {
     await page.goto(`${baseUrl}/my-learning`);
-    await shot(page, outDir, "fs03-03-dashboard.png");
     const learnHref = await page.locator('a[href^="/learn/"]').first().getAttribute("href");
     if (!learnHref) throw new Error("The student has no course to open in the player");
     await page.goto(`${baseUrl}${learnHref}`);
-    await shot(page, outDir, "fs03-04-player.png");
+    await shot(page, outDir, "fs03-03-player.png");
   });
 
-  // A seeded instructor: the course list and the course builder.
-  await withUser(browser, baseUrl, "amari.hickle.2@demo.test", password, async (page) => {
+  // A seeded instructor: the course builder and the earnings page.
+  await withUser(browser, baseUrl, "lavern.hyatt.1@demo.test", password, async (page) => {
     await page.goto(`${baseUrl}/teach`);
-    await shot(page, outDir, "fs03-05-teach.png");
     const builderHref = await page.locator('a[href^="/teach/courses/"]').first().getAttribute("href");
     if (!builderHref) throw new Error("The instructor has no course to open in the builder");
     await page.goto(`${baseUrl}${builderHref}`);
-    await shot(page, outDir, "fs03-06-builder.png");
+    await shot(page, outDir, "fs03-04-builder.png");
+    await page.goto(`${baseUrl}/teach/revenue`);
+    await shot(page, outDir, "fs03-05-earnings.png");
   });
 
-  // The seeded admin.
+  // The seeded admin: course management, platform revenue and payouts.
   await withUser(browser, baseUrl, "admin@demo.test", password, async (page) => {
-    await page.goto(`${baseUrl}/admin/review`);
-    await shot(page, outDir, "fs03-07-review.png");
+    await page.goto(`${baseUrl}/admin/courses`);
+    await shot(page, outDir, "fs03-06-admin-courses.png");
+    await page.goto(`${baseUrl}/admin/revenue`);
+    await shot(page, outDir, "fs03-07-platform-revenue.png");
+    await page.goto(`${baseUrl}/admin/payouts`);
+    await shot(page, outDir, "fs03-08-payouts.png");
   });
 }
 

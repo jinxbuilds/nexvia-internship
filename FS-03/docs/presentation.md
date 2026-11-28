@@ -24,7 +24,7 @@ Use the live site with the seeded accounts (credentials come from the submission
 1. Catalog → a course page (outline, no lesson content) → enroll in a free course → the player with resume.
 2. Take a quiz: only score and pass/fail come back.
 3. Instructor view: the course builder (drag to reorder), the video status, the revenue dashboard.
-4. Admin view: the review queue and a course awaiting approval.
+4. Admin view: the review queue; Admin > Courses (edit a price; archive instead of delete once a course has sales); Admin > Payouts (mark a payout paid with a reference; it is a record of payouts made outside the app, no money moves) and the instructor's earnings page showing the same figures.
 5. Live class: instructor and student in two windows, video and chat (show the join notice).
 6. Public certificate verification page.
 
@@ -34,12 +34,13 @@ Use the live site with the seeded accounts (credentials come from the submission
 - **Event-driven scaling failed:** the KEDA Redis trigger could not reach the internal Redis, so the API now starts the transcode job itself, with start-up and hourly reconciliation to recover lost work and a stuck-job sweep.
 - **Region policy:** the AWS account only allowed services in Sydney, so S3 is in ap-southeast-2 while the API is in Singapore (CloudFront and IAM are global).
 - **Live classes:** the first production check failed (33/38) because the LiveKit key and secret belonged to a different project; found by the check, fixed, re-run to 38/38. Manual testing then showed instructors could not see who was in the class, which led to the attendee list.
+- **Money had to add up on both sides.** Admin and instructor dashboards now read the same `Payment` and `Payout` rows (earned = pending + on hold + paid out, tested). Building the admin editor exposed a real bug: editing only a course title reset its price to free, because the update schema re-applied the create defaults; fixed with a regression test.
 - **Honesty about what was not verified:** HLS quality switching in production was checked through signed playlists, not visually in a browser; chat history is not stored.
 
 ## 5. Results (1:30)
 
-- **166 server tests and 88 client tests passing** (21 + 13 files), including payments (21), certificates (16), live (13) and the quiz-leak scan.
-- Production checks through the live URL: 25/25 (first deployment), 13/13 (S3 + CloudFront), 39/39 (payments, revenue, certificates), 38/38 (live classes); a real test-mode purchase and a two-window live class by hand.
+- **177 server tests and 91 client tests passing** (23 + 14 files), including payments (21), certificates (16), live (13) and the quiz-leak scan.
+- Production checks through the live URL: 25/25 (first deployment), 13/13 (S3 + CloudFront), 39/39 (payments, revenue, certificates), 38/38 (live classes), 13/13 (admin controls); a real test-mode purchase and a two-window live class by hand.
 - Transcoding: about 24 s of FFmpeg time per minute of video in production; an upload becomes playable in about 48 s with no manual step.
 - CI/CD live: tests with real Postgres, Redis and FFmpeg; a merge to `main` builds the image, pushes it to ghcr and deploys the API and the transcode job using OIDC with a role limited to three resources.
 
