@@ -527,3 +527,10 @@ Branch `feat/fs03-payments-certificates`. Migration `20261127052130_payments_cer
 - **Tests:** server 177 passing, client 91 passing, typecheck clean.
 - **Migration `20261128033749_admin_controls`:** adds the `PayoutStatus` type, the `Payout` and `AuditLog` tables and `Course.archivedAt`, and inserts payout rows for existing PAID payments. It alters or drops nothing existing.
 - **Not done:** no payout un-pay or correction (PAID is final), no restore of an archived course, payouts are not tied to a bank or any payment provider.
+
+### 2026-11-28 — Admin controls deployed and checked in production
+
+- **Deploy:** images built by CI from `0e09abd` (merge to `main`, fast-forward); `ca-fs03-api` revision `0000008` and `job-fs03-transcode` run it; the migration `20261128033749_admin_controls` had already been applied on first start of revision `0000007` (digest `sha256:584a31d1…`, deployed by hand first and kept as the rollback revision). Vercel serves the new client. The FS-03 client job failed once on `hlsPlayer.test.tsx` (unrelated, passed on re-run of the failed job); not investigated further.
+- **Production check** (`scripts/prod-admin-check.mjs`, run by the user with their own credentials; 13/13 passed): the admin raised a published course's price (2999 → 3099 paise units as shown by the API) and the catalog showed it, then the price was reverted; the admin marked one PENDING payout PAID (id `ed3a5203-…`, reference `CHECK-<date>`) and a second action on it was refused (409); the instructor's Paid out rose and Pending fell by that amount, the history showed the reference, the revenue page and payout figures matched, the admin per-instructor row matched the instructor view, and earned = pending + held + paid.
+- **Left in production:** one payout marked PAID with the reference `CHECK-<date>` and note "prod-admin-check" (PAID is final), plus the test-mode purchase made for it. No re-seed and no data deleted.
+- **Status:** admin controls (steps 1–4) **Completed and tested** (local tests and production check).
