@@ -37,7 +37,6 @@ Where the brief contradicts itself, the more convenient option was chosen and do
 ```
 nexvia-internship/
 ├── README.md                    this file
-├── CLAUDE.md                    working rules and planning decisions
 ├── docs/
 │   ├── PROJECT_BRIEF.md         the brief, verbatim
 │   └── reflection-template.md   prompts for the individual reflection
@@ -61,3 +60,7 @@ Each project has its own GitHub Actions workflow ([FS-04](.github/workflows/fs04
 ## Running locally
 
 Each project is self-contained: `docker compose up -d`, copy or generate `.env`, `npm run db:deploy`, `npm run db:seed`, then `npm run dev` in `server/` and `client/`. Exact commands, ports and environment variable names are in [FS-04/README.md](FS-04/README.md#local-setup) and [FS-03/README.md](FS-03/README.md#local-setup).
+
+## AI assistance
+
+Developed with Claude Code as a pair-programming assistant. I defined the architecture decisions, reviewed and approved every change and commit, ran the deployments, and verified the production checks.

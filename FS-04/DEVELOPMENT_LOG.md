@@ -500,7 +500,7 @@ Branch `feat/fs04-jobs`, five commits. Each one passed the full server and clien
 
 Branch `feat/fs04-billing`.
 
-- **Provider change.** Stripe onboarding in India is invite-only, so **Razorpay (test mode)** is the demo provider. The Stripe implementation written first is kept behind the same interface (`BILLING_PROVIDER=stripe`) with its own tests; it is not demoed. Documented in `CLAUDE.md` and `FS-04/README.md`.
+- **Provider change.** Stripe onboarding in India is invite-only, so **Razorpay (test mode)** is the demo provider. The Stripe implementation written first is kept behind the same interface (`BILLING_PROVIDER=stripe`) with its own tests; it is not demoed. Documented in `FS-04/README.md`.
 - **Data.** One migration `billing`:
   - enums `Plan`, `SubscriptionStatus`, `BillingProvider`;
   - `Subscription`: one per workspace, provider-neutral ids, `lastEventAt` so out-of-order events are ignored;

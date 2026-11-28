@@ -1,19 +1,45 @@
 // Production check for the admin controls: an admin edits a price, an admin marks a payout PAID,
-// and the instructor sees the same figures. Credentials come from the environment, never from the repo.
+// and the instructor sees the same figures.
 //
-//   $env:BASE_URL="https://nexvia-fs03.vercel.app"
-//   $env:ADMIN_EMAIL="..."; $env:ADMIN_PASSWORD="..."
-//   $env:INSTRUCTOR_EMAIL="..."; $env:INSTRUCTOR_PASSWORD="..."
 //   node FS-03/scripts/prod-admin-check.mjs
+//
+// Credentials are read from the git-ignored env file FS-03/.env.production.local (another file can
+// be given with ENV_FILE). A variable set in the shell overrides the file. Keys:
+//   BASE_URL             default https://nexvia-fs03.vercel.app
+//   ADMIN_EMAIL          default admin@demo.test (the seeded admin)
+//   INSTRUCTOR_EMAIL     required: the instructor who owns the PENDING payout
+//   ADMIN_PASSWORD, INSTRUCTOR_PASSWORD
+//                        default SEED_USER_PASSWORD (the seeded accounts share it)
+// No credential value is ever printed; errors name the missing key only.
 //
 // It needs a PENDING payout owned by that instructor (a paid sale of one of their courses).
 // Marking it PAID is final: the script does that to exactly one payout and says which.
 // The price edit is reverted at the end.
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { parseEnv } from "node:util";
 
-const { BASE_URL, ADMIN_EMAIL, ADMIN_PASSWORD, INSTRUCTOR_EMAIL, INSTRUCTOR_PASSWORD } = process.env;
-for (const [k, v] of Object.entries({ BASE_URL, ADMIN_EMAIL, ADMIN_PASSWORD, INSTRUCTOR_EMAIL, INSTRUCTOR_PASSWORD })) {
-  if (!v) throw new Error(`Set ${k}`);
+const envFile = path.resolve(process.env.ENV_FILE ?? path.join(import.meta.dirname, "..", ".env.production.local"));
+if (!existsSync(envFile)) {
+  console.log(`FAIL  Env file not found: ${envFile}`);
+  process.exit(1);
 }
+const fileEnv = parseEnv(readFileSync(envFile, "utf8"));
+const setting = (key, fallback) => process.env[key] || fileEnv[key] || fallback;
+
+const BASE_URL = setting("BASE_URL", "https://nexvia-fs03.vercel.app").replace(/\/+$/, "");
+const ADMIN_EMAIL = setting("ADMIN_EMAIL", "admin@demo.test");
+const INSTRUCTOR_EMAIL = setting("INSTRUCTOR_EMAIL");
+const ADMIN_PASSWORD = setting("ADMIN_PASSWORD", setting("SEED_USER_PASSWORD"));
+const INSTRUCTOR_PASSWORD = setting("INSTRUCTOR_PASSWORD", setting("SEED_USER_PASSWORD"));
+const missing = Object.entries({ ADMIN_EMAIL, ADMIN_PASSWORD, INSTRUCTOR_EMAIL, INSTRUCTOR_PASSWORD })
+  .filter(([, v]) => !v)
+  .map(([k]) => k);
+if (missing.length) {
+  console.log(`FAIL  Missing ${missing.join(", ")} (set in ${envFile} or in the shell)`);
+  process.exit(1);
+}
+console.log(`Target ${BASE_URL}; credentials from ${path.relative(process.cwd(), envFile) || envFile}\n`);
 
 let passed = 0;
 let failed = 0;
