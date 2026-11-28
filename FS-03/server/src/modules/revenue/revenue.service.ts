@@ -1,4 +1,5 @@
 import { prisma } from "../../lib/prisma.js";
+import { ensurePayouts, payoutTotals } from "../payouts/payouts.service.js";
 
 /** Whose figures to report: one instructor's courses, or (null) the whole platform. */
 export type RevenueScope = { instructorId: string } | null;
@@ -43,8 +44,11 @@ export function monthKey(now: Date, offset: number): string {
  */
 export async function revenueReport(scope: RevenueScope, now = new Date()) {
   const instructorId = scope?.instructorId ?? null;
+  // Payouts are read from the same Payment rows, so earned = pending + held + paid reconciles.
+  await ensurePayouts();
 
-  const [monthRows, courseRows] = await Promise.all([
+  const [payouts, monthRows, courseRows] = await Promise.all([
+    payoutTotals(instructorId),
     prisma.$queryRaw<MonthRow[]>`
       SELECT to_char(date_trunc('month', p."paidAt" AT TIME ZONE 'UTC'), 'YYYY-MM') AS month,
              count(*)::int AS sales,
@@ -131,6 +135,7 @@ export async function revenueReport(scope: RevenueScope, now = new Date()) {
       completed,
       completionRate: enrollments === 0 ? 0 : Math.round((completed / enrollments) * 1000) / 10,
     },
+    payouts,
     byMonth,
     byCourse,
   };

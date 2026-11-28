@@ -4,24 +4,43 @@ import { uuid } from "../../lib/validation.js";
 const title = z.string().trim().min(3).max(120);
 const optionalText = (max: number) => z.string().trim().max(max).nullable().optional();
 
-export const createCourseSchema = z.object({
+/** Course fields without defaults, so a partial update never resets a field the caller left out. */
+const courseFields = {
   title,
   subtitle: optionalText(160),
   description: z.string().trim().min(1).max(5000),
   category: z.string().trim().min(1).max(50),
-  level: z.enum(["BEGINNER", "INTERMEDIATE", "ADVANCED"]).default("BEGINNER"),
+  level: z.enum(["BEGINNER", "INTERMEDIATE", "ADVANCED"]),
   /** Paise; 0 = free, otherwise at least 1.00 (Razorpay's minimum order). Capped at 10,000.00. */
   priceCents: z
     .number()
     .int()
     .min(0)
     .max(1_000_000)
-    .refine((v) => v === 0 || v >= 100, "A paid course costs at least 1.00")
-    .default(0),
+    .refine((v) => v === 0 || v >= 100, "A paid course costs at least 1.00"),
+};
+
+export const createCourseSchema = z.object({
+  ...courseFields,
+  level: courseFields.level.default("BEGINNER"),
+  priceCents: courseFields.priceCents.default(0),
 });
 
-export const updateCourseSchema = createCourseSchema
+export const updateCourseSchema = z
+  .object(courseFields)
   .partial()
+  .refine((v) => Object.keys(v).length > 0, "Provide at least one field to update");
+
+/** What an admin may change on any course. Status, owner and level stay with the review flow. */
+export const adminCourseEditSchema = z
+  .object({
+    title: courseFields.title,
+    description: courseFields.description,
+    category: courseFields.category,
+    priceCents: courseFields.priceCents,
+  })
+  .partial()
+  .strict()
   .refine((v) => Object.keys(v).length > 0, "Provide at least one field to update");
 
 export const sectionSchema = z.object({ title: z.string().trim().min(1).max(120) });

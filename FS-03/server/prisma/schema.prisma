@@ -99,6 +99,7 @@ model User {
   quizAttempts QuizAttempt[]
   payments     Payment[]
   certificates Certificate[]
+  auditLogs    AuditLog[]
 }
 
 model Course {
@@ -114,6 +115,8 @@ model Course {
   priceCents      Int          @default(0)
   currency        String       @default("inr")
   status          CourseStatus @default(DRAFT)
+  /// Set by an admin to hide a course that has enrollments or payments from the catalog; students keep access.
+  archivedAt      DateTime?
   rejectionReason String?
   submittedAt     DateTime?
   reviewedAt      DateTime?
@@ -307,8 +310,9 @@ model Payment {
   paidAt               DateTime?
   createdAt            DateTime      @default(now())
 
-  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
-  course Course @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  user   User    @relation(fields: [userId], references: [id], onDelete: Restrict)
+  course Course  @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  payout Payout?
 
   @@index([instructorId, status, paidAt])
   @@index([userId, courseId])
@@ -358,4 +362,47 @@ model LiveSession {
   course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
 
   @@index([courseId, status, scheduledAt])
+}
+
+/// PENDING: earned, not yet paid. HELD: an admin is holding it. PAID: the admin recorded a manual payout.
+enum PayoutStatus {
+  PENDING
+  HELD
+  PAID
+}
+
+/// One row per PAID payment: the instructor's share and where it stands. This is a ledger of
+/// manual payouts; no money moves through the app.
+model Payout {
+  id           String       @id @default(uuid()) @db.Uuid
+  paymentId    String       @unique @db.Uuid
+  instructorId String       @db.Uuid
+  amountCents  Int
+  status       PayoutStatus @default(PENDING)
+  reference    String?
+  note         String?
+  paidAt       DateTime?
+  updatedById  String?      @db.Uuid
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([instructorId, status])
+}
+
+/// Admin actions on courses and payouts, with the values before and after.
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  actorId   String   @db.Uuid
+  action    String
+  entity    String
+  entityId  String
+  before    Json?
+  after     Json?
+  createdAt DateTime @default(now())
+
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([entity, entityId])
 }

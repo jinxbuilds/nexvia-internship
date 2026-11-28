@@ -35,6 +35,7 @@ export async function search(q: CatalogQuery) {
 
   const where: Prisma.CourseWhereInput = {
     status: "PUBLISHED",
+    archivedAt: null,
     ...(q.category ? { category: { equals: q.category, mode: "insensitive" } } : {}),
     ...(q.level ? { level: q.level } : {}),
     ...(Object.keys(price).length ? { priceCents: price } : {}),
@@ -66,7 +67,7 @@ export async function search(q: CatalogQuery) {
 export async function categories() {
   const rows = await prisma.course.groupBy({
     by: ["category"],
-    where: { status: "PUBLISHED" },
+    where: { status: "PUBLISHED", archivedAt: null },
     _count: { _all: true },
     orderBy: { category: "asc" },
   });
@@ -76,7 +77,7 @@ export async function categories() {
 /** Public course page: the outline (titles, types, durations) but no lesson content. */
 export async function detail(slug: string, user: AuthUser | undefined) {
   const course = await prisma.course.findFirst({
-    where: { slug, status: "PUBLISHED" },
+    where: { slug, status: "PUBLISHED", archivedAt: null },
     select: {
       ...cardSelect,
       description: true,
@@ -112,7 +113,7 @@ export async function detail(slug: string, user: AuthUser | undefined) {
 
 /** Free enrollment. Paid courses are bought through Razorpay Checkout (see the payments module). */
 export async function enroll(courseId: string, userId: string) {
-  const course = await prisma.course.findFirst({ where: { id: courseId, status: "PUBLISHED" } });
+  const course = await prisma.course.findFirst({ where: { id: courseId, status: "PUBLISHED", archivedAt: null } });
   if (!course) throw notFound("Course");
 
   const existing = await prisma.enrollment.findUnique({ where: { userId_courseId: { userId, courseId } } });

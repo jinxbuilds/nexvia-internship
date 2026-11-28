@@ -21,7 +21,7 @@ export function splitAmount(amountCents: number, feePercent = PLATFORM_FEE_PERCE
 /** Creates the Razorpay order for a paid course and remembers it, so the payment can be matched and verified later. */
 export async function startCheckout(courseId: string, user: AuthUser) {
   if (!paymentsConfigured()) throw serviceUnavailable("Payments are not configured on this server", "PAYMENTS_NOT_CONFIGURED");
-  const course = await prisma.course.findFirst({ where: { id: courseId, status: "PUBLISHED" } });
+  const course = await prisma.course.findFirst({ where: { id: courseId, status: "PUBLISHED", archivedAt: null } });
   if (!course) throw notFound("Course");
   if (course.priceCents === 0) throw conflict("This course is free; enroll directly", "COURSE_IS_FREE");
   if (course.priceCents < MIN_AMOUNT) throw conflict("This course's price is below the payment minimum", "PRICE_TOO_LOW");
@@ -82,6 +82,12 @@ export async function settleOrder(tx: Db, input: { orderId: string; paymentId: s
   await tx.enrollment.upsert({
     where: { userId_courseId: { userId: payment.userId, courseId: payment.courseId } },
     create: { userId: payment.userId, courseId: payment.courseId, source: "PURCHASE" },
+    update: {},
+  });
+  // The instructor's share enters the payout ledger with the payment (a repeat is a no-op).
+  await tx.payout.upsert({
+    where: { paymentId: payment.id },
+    create: { paymentId: payment.id, instructorId: payment.instructorId, amountCents: payment.instructorShareCents },
     update: {},
   });
   return { settled: count === 1, status: "PAID" };

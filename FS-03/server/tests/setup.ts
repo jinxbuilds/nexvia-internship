@@ -7,6 +7,8 @@ const TABLES = [
   "LiveSession",
   "Certificate",
   "ProcessedPaymentEvent",
+  "Payout",
+  "AuditLog",
   "Payment",
   "QuizAttempt",
   "Option",

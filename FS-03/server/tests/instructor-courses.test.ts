@@ -182,3 +182,12 @@ describe("submission", () => {
     expect((await instructor.agent.get(`/api/instructor/courses/${draft.id}`)).status).toBe(404);
   });
 });
+
+describe("partial course updates", () => {
+  it("keep the price and level the caller did not send", async () => {
+    const instructor = await registerUser("INSTRUCTOR");
+    const course = await createCourse(instructor, { priceCents: 1999, level: "ADVANCED" });
+    const res = await instructor.agent.patch(`/api/instructor/courses/${course.id}`).send({ subtitle: "New subtitle" });
+    expect(res.body).toMatchObject({ subtitle: "New subtitle", priceCents: 1999, level: "ADVANCED" });
+  });
+});
