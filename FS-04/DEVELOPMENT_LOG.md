@@ -100,6 +100,10 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 - **Webhook target safety:** the URL is checked when it is saved and again before every attempt. All resolved addresses must be public (a `BlockList` of private, loopback, link-local, CGNAT, documentation, benchmark, multicast and reserved ranges, plus 168.63.129.16 and 64:ff9b::/96); the request is then sent to the vetted address (pinned lookup, so DNS rebinding cannot swap it), redirects are not followed, and the timeout is 10 s. HTTPS is required in production. Endpoint secrets are encrypted with AES-256-GCM (`WEBHOOK_SECRET_KEY`) and shown only once.
 - **Sprint report figures are snapshotted** inside the start/complete transactions (committed scope on start; completed and carried-over issues on complete), so the report job is correct even though completing a sprint moves its open issues. Reports are upserted by `sprintId`, so a retried job does not duplicate them. CSV cells that start with `= + - @` are prefixed with `'` to stop formula injection.
 
+## Known issues
+
+- **2026-11-29:** ~~29 Nov smoke test: delete/archive actions (FS-04 comments and attachments; FS-03 admin course archive/delete) failed from the browser used for testing.~~ Resolved 29 Nov, not a bug: dialogs suppressed in the testing browser pane; delete/archive verified working in production.
+
 ## Known limitations / issues
 
 - **Event recovery after a Redis outage can take up to an hour** if the reconnect hook misses it (the hourly reconcile catches it); this is the price of not polling Neon.
@@ -122,6 +126,10 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 - **Board moves while another move is pending:** each drag sends its own request. A second drag before the first finishes works, but if the first is rejected the rollback restores the board as it was before the first drag, then the board is refetched from the server.
 - **Client bundle size:** the production build is one chunk of just over 500 kB (Vite warns). Route-level code splitting is not done yet.
 - **`.claude/launch.json`** (repo root) holds the local dev-server launch config used for the manual check. It is local tooling and is not part of the project commits.
+
+## Planned improvements
+
+- **Replace window.confirm on destructive actions with an in-app confirm dialog (some browsers and embedded browsers suppress JS dialogs)** (Planned).
 
 ## Performance numbers
 
