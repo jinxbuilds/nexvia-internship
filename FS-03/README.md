@@ -407,7 +407,6 @@ Run links (from the log):
 
 ## Known limitations
 
-- **Admin course archive/delete failed in the 29 Nov smoke test** from the browser used for testing (create and edit worked; earlier production checks passed); not yet diagnosed, see [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md#known-issues).
 - **Payouts are a manual ledger.** The admin pays instructors outside the app and records the reference under Admin > Payouts; the app does not send or move any money, and a PAID payout cannot be reversed. "Earned" means the instructor's share of paid sales, not money already paid.
 - **Live-class chat is not stored**, and the notices for joins and leaves are in-page only. A student whose token has expired can stay connected until they leave. The automated client tests do not connect to real LiveKit; the connection was verified by hand.
 - **HLS quality switching was not checked visually in production**, and Safari/iOS playback is not tested on a device.

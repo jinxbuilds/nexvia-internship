@@ -101,7 +101,7 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 
 ## Known issues
 
-- **2026-11-29:** 29 Nov smoke test: delete/archive actions (FS-04 comments and attachments; FS-03 admin course archive/delete) failed from the browser used for testing; create, edit and attach work. Earlier production checks of these actions passed; not yet diagnosed.
+- **2026-11-29:** ~~29 Nov smoke test: delete/archive actions (FS-04 comments and attachments; FS-03 admin course archive/delete) failed from the browser used for testing.~~ Resolved 29 Nov, not a bug: dialogs suppressed in the testing browser pane; delete/archive verified working in production.
 
 ## Known limitations (P0)
 
@@ -120,6 +120,7 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 
 ## Planned improvements
 
+- **Replace window.confirm on destructive actions with an in-app confirm dialog (some browsers and embedded browsers suppress JS dialogs)** (Planned).
 - **Retry a failed job start sooner than hourly** (Planned). A short timer in the API (for example every 5 minutes: start an execution if the wait list is not empty) would bound the delay after a failed start.
 - **Make `JWT_SECRET` optional for the worker process** (Planned). The transcode worker loads the same environment schema as the API, which requires `JWT_SECRET`, so `job-fs03-transcode` is given the secret although the worker never signs or checks a token. Split the schema (or make the value optional when the worker entry point loads it) and remove the secret from the job.
 

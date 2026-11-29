@@ -102,7 +102,7 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 
 ## Known issues
 
-- **2026-11-29:** 29 Nov smoke test: delete/archive actions (FS-04 comments and attachments; FS-03 admin course archive/delete) failed from the browser used for testing; create, edit and attach work. Earlier production checks of these actions passed; not yet diagnosed.
+- **2026-11-29:** ~~29 Nov smoke test: delete/archive actions (FS-04 comments and attachments; FS-03 admin course archive/delete) failed from the browser used for testing.~~ Resolved 29 Nov, not a bug: dialogs suppressed in the testing browser pane; delete/archive verified working in production.
 
 ## Known limitations / issues
 
@@ -126,6 +126,10 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 - **Board moves while another move is pending:** each drag sends its own request. A second drag before the first finishes works, but if the first is rejected the rollback restores the board as it was before the first drag, then the board is refetched from the server.
 - **Client bundle size:** the production build is one chunk of just over 500 kB (Vite warns). Route-level code splitting is not done yet.
 - **`.claude/launch.json`** (repo root) holds the local dev-server launch config used for the manual check. It is local tooling and is not part of the project commits.
+
+## Planned improvements
+
+- **Replace window.confirm on destructive actions with an in-app confirm dialog (some browsers and embedded browsers suppress JS dialogs)** (Planned).
 
 ## Performance numbers
 
