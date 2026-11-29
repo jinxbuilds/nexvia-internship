@@ -437,6 +437,7 @@ Run links (from the log):
 
 ## Known limitations
 
+- **Deleting comments and attachments failed in the 29 Nov smoke test** from the browser used for testing (create, edit and attach worked; earlier production checks passed); not yet diagnosed, see [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md#known-issues).
 - **Email invitations and email notifications are not built** (see Features).
 - **Event recovery after a Redis outage can take up to an hour** when the reconnect hook misses it, because nothing polls Neon on a short timer (Neon free-tier compute budget).
 - **`ca-redis` has no persistence**: a restart loses queued jobs and job history; the outbox and pending-delivery reconcile re-enqueue them.

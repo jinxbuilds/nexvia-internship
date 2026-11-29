@@ -100,6 +100,10 @@ Status labels: **Completed and tested** · **Implemented, not tested** · **Part
 - **Webhook target safety:** the URL is checked when it is saved and again before every attempt. All resolved addresses must be public (a `BlockList` of private, loopback, link-local, CGNAT, documentation, benchmark, multicast and reserved ranges, plus 168.63.129.16 and 64:ff9b::/96); the request is then sent to the vetted address (pinned lookup, so DNS rebinding cannot swap it), redirects are not followed, and the timeout is 10 s. HTTPS is required in production. Endpoint secrets are encrypted with AES-256-GCM (`WEBHOOK_SECRET_KEY`) and shown only once.
 - **Sprint report figures are snapshotted** inside the start/complete transactions (committed scope on start; completed and carried-over issues on complete), so the report job is correct even though completing a sprint moves its open issues. Reports are upserted by `sprintId`, so a retried job does not duplicate them. CSV cells that start with `= + - @` are prefixed with `'` to stop formula injection.
 
+## Known issues
+
+- **2026-11-29:** 29 Nov smoke test: delete/archive actions (FS-04 comments and attachments; FS-03 admin course archive/delete) failed from the browser used for testing; create, edit and attach work. Earlier production checks of these actions passed; not yet diagnosed.
+
 ## Known limitations / issues
 
 - **Event recovery after a Redis outage can take up to an hour** if the reconnect hook misses it (the hourly reconcile catches it); this is the price of not polling Neon.
